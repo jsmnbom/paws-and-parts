@@ -11,6 +11,7 @@
 // below); requests/responses route per port — port identity is implicit in the
 // per-connection `port.onmessage` closure, so no sender ids are needed.
 
+import type { BootManifest } from 'virtual:boot-manifest'
 import type {
   BuildResult,
   BuildStage,
@@ -20,6 +21,7 @@ import type {
   WorkerResponse,
 } from '../lib/protocol'
 import BOOT_INPUTS_HASH from 'virtual:boot-inputs-hash'
+import BAKED_MANIFEST from 'virtual:boot-manifest'
 import labStubsSrc from '../python/lab_stubs.py?raw'
 import lazyImportsSrc from '../python/lazy_imports.py?raw'
 import protoSrc from '../python/proto.py?raw'
@@ -130,21 +132,10 @@ const IMPORT_TIMING_OFF = 'builtins.__import__ = _import\ndel _timed_import, _im
 //   wasm/          the compiled modules (the kernel, numpy, pydantic_core)
 // each named by a hash of its contents, and public/boot.json, the manifest that
 // lists the current names, the Pyodide version and a hash of what they were made
-// from. Nothing is installed at boot, and there is no slower path without these files.
+// from. The manifest is baked into this bundle at build time (virtual:boot-manifest),
+// so every asset request can start on the first tick. Nothing is installed at boot,
+// and there is no slower path without these files.
 const BOOT_ASSETS_URL = new URL(`${import.meta.env.BASE_URL}boot/`, globalThis.location.origin).href
-
-interface BootManifest {
-  pyodide: string
-  /** Hash of the generator's inputs; must equal the one vite.config.ts computes. */
-  inputs: string
-  snapshot: string
-  image: string
-  /**
-   * Compiled modules in load order: the file under public/boot/ and the path its
-   * wheel would have installed it to.
-   */
-  wasm: { file: string, path: string }[]
-}
 
 const REGENERATE = 'Run `pnpm gen:boot` and reload.'
 
@@ -160,8 +151,11 @@ async function fetchBootBytes(name: string): Promise<Uint8Array> {
   return new Uint8Array(await (await fetchBootAsset(name)).arrayBuffer())
 }
 
-async function fetchManifest(): Promise<BootManifest> {
-  const manifest: BootManifest = await (await fetchBootAsset('../boot.json')).json()
+// The build already refuses mismatches (vite.config.ts); these are cheap asserts for dev.
+function bootManifest(): BootManifest {
+  const manifest = BAKED_MANIFEST
+  if (!manifest)
+    throw new Error(`Boot asset boot.json is missing. ${REGENERATE}`)
   // Bytecode and the snapshot are specific to one Pyodide release.
   if (`v${manifest.pyodide}` !== PYODIDE_VERSION)
     throw new Error(`Boot assets are for Pyodide ${manifest.pyodide}, the worker loads ${PYODIDE_VERSION}. ${REGENERATE}`)
@@ -192,30 +186,27 @@ function restoreSite(image: Uint8Array): void {
 async function initialize(): Promise<void> {
   const bootStart = performance.now()
   boot('Loading Python runtime…', 0.05)
-  const manifestPromise = fetchManifest()
+  const manifest = bootManifest()
   // The compiled modules. Inside a wheel they could only be compiled from bytes,
   // on this thread, every boot. Served as files they compile as they stream in,
   // off this thread, while Python starts — and the browser can keep the compiled
   // code for next time.
   const wasmStart = performance.now()
-  const wasmModules: Promise<(WebAssembly.Module | null)[]> = manifestPromise
-    .then(manifest => Promise.all(manifest.wasm.map(({ file }) =>
-      WebAssembly.compileStreaming(fetch(`${BOOT_ASSETS_URL}${file}`)).catch((err) => {
-        console.warn(`[lab] ${file} could not be stream-compiled, loading it as a file:`, err)
-        return null
-      }),
-    )))
+  const wasmModules: Promise<(WebAssembly.Module | null)[]> = Promise.all(manifest.wasm.map(({ file }) =>
+    WebAssembly.compileStreaming(fetch(`${BOOT_ASSETS_URL}${file}`)).catch((err) => {
+      console.warn(`[lab] ${file} could not be stream-compiled, loading it as a file:`, err)
+      return null
+    }),
+  ))
     .then((modules) => {
       measure('compile wasm (streamed, in parallel)', wasmStart, performance.now(), true)
       return modules
     })
-  wasmModules.catch(() => {}) // a missing manifest is reported below, once
-  const sitePromise = manifestPromise.then(manifest => fetchBootBytes(manifest.image))
-  sitePromise.catch(() => {})
-  const [mod, snapshot, manifest] = await Promise.all([
+  const sitePromise = fetchBootBytes(manifest.image)
+  sitePromise.catch(() => {}) // awaited below; don't report it as unhandled meanwhile
+  const [mod, snapshot] = await Promise.all([
     span('fetch pyodide.mjs', () => import(/* @vite-ignore */ `${PYODIDE_INDEX_URL}pyodide.mjs`)),
-    span('fetch snapshot', () => manifestPromise.then(m => fetchBootBytes(m.snapshot))),
-    manifestPromise,
+    span('fetch snapshot', () => fetchBootBytes(manifest.snapshot)),
   ])
   try {
     pyodide = await span('loadPyodide (snapshot)', () => mod.loadPyodide({ indexURL: PYODIDE_INDEX_URL, _loadSnapshot: snapshot }))
@@ -229,8 +220,12 @@ async function initialize(): Promise<void> {
     pyodide = await span('loadPyodide', () => mod.loadPyodide({ indexURL: PYODIDE_INDEX_URL }))
   }
 
-  pyodide.setStdout({ batched: (text: string) => broadcast({ type: 'log', stream: 'stdout', text }) })
-  pyodide.setStderr({ batched: (text: string) => broadcast({ type: 'log', stream: 'stderr', text }) })
+  pyodide.setStdout({
+    batched: (text: string) => broadcast({ type: 'log', stream: 'stdout', text }),
+  })
+  pyodide.setStderr({
+    batched: (text: string) => broadcast({ type: 'log', stream: 'stderr', text }),
+  })
 
   boot('Loading Python packages…', 0.15)
   const site = await span('fetch site image', () => sitePromise)
@@ -358,7 +353,13 @@ async function runBuild(port: MessagePort, id: number, params: unknown): Promise
       measure(`build ${phase.replace('Ms', '')}`, t0)
     }
   }
-  const postTimes = () => post(port, { type: 'build-timing', id, ...times, ...cache, totalMs: performance.now() - start })
+  const postTimes = () => post(port, {
+    type: 'build-timing',
+    id,
+    ...times,
+    ...cache,
+    totalMs: performance.now() - start,
+  })
 
   const abandon = async () => {
     await py('build_abandon()')
@@ -373,7 +374,12 @@ async function runBuild(port: MessagePort, id: number, params: unknown): Promise
     cache = { cacheHits: built.memo.hits, cacheMisses: built.memo.misses }
   if (!built.ok) {
     postTimes()
-    post(port, { type: 'build-result', id, ok: built.ok, errors: built.errors })
+    post(port, {
+      type: 'build-result',
+      id,
+      ok: built.ok,
+      errors: built.errors,
+    })
     return
   }
 
@@ -452,7 +458,12 @@ function schedule() {
               presets: (res.presets as Preset[]) ?? [],
               presetLabel: res.preset_label,
             }
-          : { type: 'design-reloaded', id, ok: false, error: res.error }
+          : {
+              type: 'design-reloaded',
+              id,
+              ok: false,
+              error: res.error,
+            }
         // A reload-design *request* replies to its originating tab; a dev HMR
         // reload (no port) broadcasts so every tab re-renders.
         if (replyPort)
@@ -482,7 +493,13 @@ function schedule() {
           type: 'build-result',
           id: req.id,
           ok: false,
-          errors: [{ loc: [], msg: String(err?.message ?? err), type: 'worker_error' }],
+          errors: [
+            {
+              loc: [],
+              msg: String(err?.message ?? err),
+              type: 'worker_error',
+            },
+          ],
         })
       })
       .finally(() => {
@@ -497,10 +514,20 @@ function schedule() {
     busy = true
     doExport(exp.params, exp.format, exp.name)
       .then(bytes =>
-        post(exp.port, { type: 'export-result', id: exp.id, format: exp.format, bytes }, [bytes.buffer]),
+        post(exp.port, {
+          type: 'export-result',
+          id: exp.id,
+          format: exp.format,
+          bytes,
+        }, [bytes.buffer]),
       )
       .catch(err =>
-        post(exp.port, { type: 'export-result', id: exp.id, format: exp.format, error: String(err?.message ?? err) }),
+        post(exp.port, {
+          type: 'export-result',
+          id: exp.id,
+          format: exp.format,
+          error: String(err?.message ?? err),
+        }),
       )
       .finally(() => {
         busy = false
@@ -548,7 +575,13 @@ function connect(port: MessagePort) {
         schedule()
         break
       case 'export':
-        exportQueue.push({ port, id: msg.id, format: msg.format, params: msg.params, name: msg.name })
+        exportQueue.push({
+          port,
+          id: msg.id,
+          format: msg.format,
+          params: msg.params,
+          name: msg.name,
+        })
         schedule()
         break
       case 'reload-design':
@@ -571,7 +604,10 @@ function connect(port: MessagePort) {
 
 initialize().catch((err) => {
   console.error('Pyodide worker failed to initialize:', err)
-  bootState = { kind: 'error', message: formatBootError(err) }
+  bootState = {
+    kind: 'error',
+    message: formatBootError(err),
+  }
   broadcast({ type: 'boot-error', message: bootState.message })
 })
 
