@@ -61,4 +61,6 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The action's default (3.90) predates assets-only Workers: it demands a `main`.
+          wranglerVersion: '4'
           command: deploy
