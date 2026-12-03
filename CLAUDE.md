@@ -357,9 +357,10 @@ browser.
   `pnpm fetch:wheels` unpacks them from a draft GitHub release (needs a logged-in
   `gh` with write access); the tag is in that script in `package.json`.
 - `src/python/mocks.py` — stand-ins for packages build123d imports at load but this
-  app doesn't ship (IPython, ezdxf, scipy, lib3mf, threejs-materials, requests,
-  svgwrite). Each module is a `lab_stubs.Stub` factory: holding one is fine,
-  *calling* one raises `StubbedError` by name. Two are real code: scipy's
+  app doesn't ship (IPython, ezdxf, scipy, lib3mf, threejs-materials, bd_materials,
+  requests, svgwrite). Each module is a `lab_stubs.Stub` factory: holding one is
+  fine, *calling* one raises `StubbedError` by name (bd_materials adds an empty
+  `FinishedMaterial` class for build123d's `isinstance` checks). Two are real code: scipy's
   `cKDTree.query_pairs` (every `Wire` goes through it) and fontTools, replaced by
   `src/python/lite/fonttools_ttlib.py` (the two font tables build123d reads).
 - The Pyodide version (`pyodide` devDependency).

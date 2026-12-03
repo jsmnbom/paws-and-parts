@@ -162,13 +162,38 @@ _mock(
 _mock("lib3mf", "2.4.1", modules={"lib3mf": _MAGIC})
 
 # --- Mock threejs-materials: build123d 0.13 imports it at package load
-# (exporters3d.py, for PBR materials in glTF export) and bd_materials (a real,
-# pure-Python dependency) reaches it lazily when a shape's ``material.pbr`` look is
-# resolved. This app assigns no materials and never exports glTF, so neither path
-# runs — but the real wheel would pull in Pillow, pygltflib (and its
-# dataclasses-json/marshmallow tree) and platformdirs at boot. A stub module
-# keeps the load-time ``from threejs_materials import ...`` working.
+# (exporters3d.py, for PBR materials in glTF export). This app never exports glTF
+# (and bd_materials, its other user, is mocked below) — but the real wheel would
+# pull in Pillow, pygltflib (and its dataclasses-json/marshmallow tree) and
+# platformdirs at boot. A stub module keeps the load-time
+# ``from threejs_materials import ...`` working.
 _mock("threejs-materials", "1.2.5", modules={"threejs_materials": _MAGIC})
+
+# --- Mock bd_materials: build123d 0.13 imports ``FinishedMaterial`` and ``resolve``
+# from it at package load (build_common.py and three topology modules), for the
+# ``material`` property on shapes and builders. Importing the real package builds
+# its whole catalogue of metals, plastics, woods… (5,000 lines of dataclass
+# instances), which this app never reads: no design assigns a material.
+# ``FinishedMaterial`` has to be a real class, since build123d tests values with
+# ``isinstance(value, FinishedMaterial)``; nothing can be an instance of this one,
+# so a shape's material stays ``None``. Naming a material (``resolve``) fails
+# loudly, and so does anything else reached for.
+_BD_MATERIALS = (
+  "from lab_stubs import StubbedError, stub_module\n"
+  "class FinishedMaterial:\n"
+  "    def __init__(self, *args, **kwargs):\n"
+  "        raise StubbedError(\n"
+  "            'bd_materials is stubbed out in the browser build '\n"
+  "            '(see src/python/mocks.py)'\n"
+  "        )\n"
+  "def resolve(name):\n"
+  "    raise StubbedError(\n"
+  "        f'material {name!r} needs bd_materials, which is stubbed out in the '\n"
+  "        'browser build (see src/python/mocks.py)'\n"
+  "    )\n"
+  "__getattr__ = stub_module(__name__)\n"
+)
+_mock("bd_materials", "0.2.5", modules={"bd_materials": _BD_MATERIALS})
 
 # --- Mock requests: build123d/exporters3d.py does ``import requests`` at package
 # load, for one function that uploads a STEP file to a URL, which this app never

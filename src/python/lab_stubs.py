@@ -7,9 +7,9 @@ survive that import-time handling without ``unittest.mock`` (whose own import co
 more than most of what it replaced):
 
 * ``Stub`` — for a package that is **not installed** (``mocks.py``: ezdxf,
-  IPython, lib3mf, threejs-materials). It accepts anything import-time code does
-  with it and stays a stub for ever, as a ``MagicMock`` would — except that *calling*
-  one raises ``StubbedError``, so a code path that really needs the package fails
+  IPython, lib3mf, threejs-materials, bd_materials). It accepts anything
+  import-time code does with it and stays a stub for ever, as a ``MagicMock``
+  would — except that *calling* one raises ``StubbedError``, so a code path that really needs the package fails
   there, by name.
 
 * ``lazy(...)`` — for a package that **is installed** but only needed on a code path
