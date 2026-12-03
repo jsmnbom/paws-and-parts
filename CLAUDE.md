@@ -293,7 +293,16 @@ touching cross-boundary code.
   with literals from `uno.config.ts`'s `palette` (a data URI can't use `var()`),
   and strips tcv's page-level `body { overflow: hidden; user-select: none }` rule,
   which otherwise stays loaded after visiting a generator and stops the gallery
-  scrolling.
+  scrolling. It also drops the `[data-theme="dark"]` icon block (the viewer runs
+  light-only).
+- three-cad-viewer is **patched** (`patches/three-cad-viewer.patch`, applied by
+  `pnpm install` via `pnpm.patchedDependencies`) to cut its chunk from 1.5 MB to
+  1.1 MB. The package is one prebuilt file with three.js, postprocessing and n8ao
+  inlined, so only edits to that file can shake anything out: `window.THREE = THREE`
+  is removed (it pinned all of three's core), Studio mode is made unreachable
+  (`setActiveTab('studio')` is a no-op and the composer is never constructed, which
+  drops postprocessing and n8ao), and only the English locale is kept. Redo the
+  patch with `pnpm patch three-cad-viewer` when bumping the version.
 
 Full regeneration on every parameter change (no incremental updates) — each
 change re-runs `ActiveDesign(params)` and re-tessellates the whole design. First

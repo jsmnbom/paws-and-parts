@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  three-cad-viewer:
+    hash: d7596caea9b14ad10596663c033f3a3a007bee261ffd02359542096c5bb0992d
+    path: patches/three-cad-viewer.patch
+
 importers:
 
   .:
@@ -25,7 +30,7 @@ importers:
         version: 2.12.0(vue@3.5.47(typescript@6.0.3))
       three-cad-viewer:
         specifier: 5.2.2
-        version: 5.2.2
+        version: 5.2.2(patch_hash=d7596caea9b14ad10596663c033f3a3a007bee261ffd02359542096c5bb0992d)
       vue:
         specifier: ^3.5.47
         version: 3.5.47(typescript@6.0.3)
@@ -6577,7 +6582,7 @@ snapshots:
 
   tapable@2.3.3: {}
 
-  three-cad-viewer@5.2.2:
+  three-cad-viewer@5.2.2(patch_hash=d7596caea9b14ad10596663c033f3a3a007bee261ffd02359542096c5bb0992d):
     dependencies:
       n8ao: 1.10.1(postprocessing@6.39.6(three@0.187.0))(three@0.187.0)
       postprocessing: 6.39.6(three@0.187.0)

@@ -1,0 +1,46 @@
+diff --git a/dist/three-cad-viewer.esm.js b/dist/three-cad-viewer.esm.js
+index f34f2f8bc59c4972315322be200f13bcb5f6c389..f8f43a3461066a40a877c9ed556caf537d272e34 100644
+--- a/dist/three-cad-viewer.esm.js
++++ b/dist/three-cad-viewer.esm.js
+@@ -111765,14 +111765,7 @@ class StudioManager {
+                 }
+                 // Create composer (must be before shadows)
+                 if (!this._composer) {
+-                    this._composer = new StudioComposer(renderer, scene, camera.getCamera(), state.get("cadWidth"), state.get("height"), () => {
+-                        // SMAA finished loading its async lookup textures. Re-render so
+-                        // the first visible frame has anti-aliasing — without this the
+-                        // user sees aliased edges until they interact with the scene.
+-                        if (this._active && this._ctx.isRendered()) {
+-                            this._ctx.update(true, false);
+-                        }
+-                    });
++                    throw new Error("Studio mode is not included in this build");
+                 }
+                 // Shadows (requires composer)
+                 if (state.get("studioShadowIntensity") > 0) {
+@@ -114292,7 +114285,6 @@ class Viewer {
+         else {
+             this.setKeyMap(ViewerState.DISPLAY_DEFAULTS.keymap);
+         }
+-        window.THREE = THREE;
+         // Render-time state starts as null
+         this._rendered = null;
+         this.tree = null;
+@@ -114887,6 +114879,8 @@ class Viewer {
+      * @param notify - whether to send notification or not.
+      */
+     setActiveTab(tabName, notify = true) {
++        if (tabName === "studio")
++            return; // patched out: Studio mode (postprocessing, n8ao) is not in this build
+         this.state.set("activeTab", tabName, notify);
+     }
+     toggleTab(disable) {
+@@ -118851,8 +118845,6 @@ var zhCN = {
+ /** The language files shipped with the viewer, by BCP 47 tag. */
+ const LOCALES = {
+     en,
+-    de,
+-    "zh-CN": zhCN,
+ };
+ /** Locales the viewer ships translations for. */
+ const AVAILABLE_LOCALES = Object.keys(LOCALES);

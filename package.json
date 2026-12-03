@@ -40,6 +40,9 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "patchedDependencies": {
+      "three-cad-viewer": "patches/three-cad-viewer.patch"
+    }
   }
 }

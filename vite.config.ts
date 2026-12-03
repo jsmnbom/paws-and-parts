@@ -380,8 +380,9 @@ const TCV_ICON_DECL = /(--tcv-icon-[\w-]+\s*:\s*url\("data:image\/svg\+xml,)([^"
 // tcv ships both a light and a dark icon set, and their source palettes collide —
 // `#ddd` is light's hidden-glyph grey but dark's outline stroke — so a single flat
 // map can't serve both. Viewer.vue runs tcv with `theme: 'light'`, so only that
-// block is remapped; the dark set is left as upstream ships it.
+// block is remapped, and the dark set (48 KB of icons never shown) is dropped.
 const TCV_LIGHT_BLOCK = /\[data-theme="light"\]\s*\{[\s\S]*?\n\}/
+const TCV_DARK_BLOCK = /\[data-theme="dark"\]\s*\{[\s\S]*?\n\}/
 
 // tcv's stylesheet also styles the whole page — `body { user-select: none;
 // overflow: hidden; background-color: … }`, written for a page that is nothing but
@@ -411,8 +412,12 @@ function tcvIcons(): Plugin {
             return head + encodeSvg(recolorIcon(decodeURIComponent(payload))) + tail
           }))
 
-        const unscoped = themed.replace(TCV_BODY_RULE, '')
-        if (unscoped === themed) {
+        const lightOnly = themed.replace(TCV_DARK_BLOCK, '')
+        if (lightOnly === themed)
+          this.warn('three-cad-viewer\'s CSS has no `[data-theme="dark"]` block to drop — see TCV_DARK_BLOCK in vite.config.ts.')
+
+        const unscoped = lightOnly.replace(TCV_BODY_RULE, '')
+        if (unscoped === lightOnly) {
           this.warn(
             'three-cad-viewer\'s CSS no longer has the expected page-level `body` rule; '
             + 'check it does not lock page scrolling — see TCV_BODY_RULE in vite.config.ts.',
