@@ -2,6 +2,8 @@ import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import App from './App.vue'
+import { branding } from './branding'
+import { getDesign } from './designs/manifest'
 import 'virtual:uno.css'
 
 // Real HTML5-history routing (no hash): `/` is the gallery, `/m/:slug` a design's
@@ -26,6 +28,18 @@ const router = createRouter({
     // Unknown paths fall back to the gallery.
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
+})
+
+// The tab title follows the route: the design's name on a generator page, the
+// gallery's own title (the one in index.html) everywhere else.
+const galleryTitle = `${branding.galleryName} — ${branding.engineName}`
+router.afterEach((to) => {
+  const design = to.name === 'generator'
+    ? getDesign(String(to.params.slug))
+    : undefined
+  document.title = design
+    ? `${design.name} — ${branding.galleryName}`
+    : galleryTitle
 })
 
 createApp(App).use(router).mount('#app')
