@@ -6,6 +6,9 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "paws-and-parts",
   "compatibility_date": "2026-11-29",
+  // A Custom Domain: Cloudflare creates the DNS record and certificate itself (a
+  // CNAME to *.workers.dev does not route). Needs the zone in the same account.
+  "routes": [{ "pattern": "pp.adacat.dev", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
     // vue-router owns the paths: any unknown URL gets index.html
