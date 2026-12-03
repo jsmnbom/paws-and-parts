@@ -1,0 +1,14 @@
+// Cloudflare Workers static assets: the built app in dist/, nothing else (no Worker
+// script). Deployed by .github/workflows/deploy.yml with `wrangler deploy`.
+// dist/_headers (written by the BOOT_ZSTD=1 build, see vite.config.ts) marks the
+// boot files as zstd-encoded.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "paws-and-parts",
+  "compatibility_date": "2026-11-29",
+  "assets": {
+    "directory": "./dist",
+    // vue-router owns the paths: any unknown URL gets index.html
+    "not_found_handling": "single-page-application"
+  }
+}

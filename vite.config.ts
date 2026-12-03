@@ -1,16 +1,18 @@
 import type { Plugin } from 'vite'
 import { execSync } from 'node:child_process'
-import { copyFileSync, existsSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve as resolvePath } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { constants as zlibConstants, zstdCompressSync } from 'node:zlib'
 import { NuxtIconBundle } from '@nuxt/icon/vite'
 import ui from '@nuxt/ui/vite'
 import vue from '@vitejs/plugin-vue'
 import webpackStatsPlugin from 'rollup-plugin-webpack-stats'
 import { defineConfig } from 'vite'
 import vueDevTools from 'vite-plugin-vue-devtools'
+import { bootInputFiles, bootInputsHash, generatedInputsHash } from './scripts/boot-inputs.mjs'
 
 // GitHub Pages has no server-side rewrite, so a deep-link refresh (e.g.
 // /reponame/m/chain) would 404. The convention is to serve a copy of index.html
@@ -27,6 +29,97 @@ function spaFallback(): Plugin {
       const index = resolvePath(dist, 'index.html')
       if (existsSync(index))
         copyFileSync(index, resolvePath(dist, '404.html'))
+    },
+  }
+}
+
+// The boot assets in public/boot/ (`pnpm gen:boot`) bake in the wheels, the mocks
+// and the Pyodide version. This plugin keeps them honest: it hands the worker the
+// hash of the current inputs (`virtual:boot-inputs-hash`), which the worker checks
+// against the one recorded in the assets' manifest, and it fails a build outright
+// when they differ. In dev the inputs are watched, so editing one reloads the
+// worker, which then refuses the stale assets with the command to run.
+function bootInputs(): Plugin {
+  const id = 'virtual:boot-inputs-hash'
+  const check = (): string | null => {
+    const generated = generatedInputsHash()
+    if (generated === bootInputsHash())
+      return null
+    return generated
+      ? 'public/boot/ is out of date (its inputs changed): run `pnpm gen:boot`'
+      : 'public/boot/ has not been generated: run `pnpm gen:boot`'
+  }
+  return {
+    name: 'boot-inputs',
+    resolveId: source => (source === id ? `\0${id}` : null),
+    load(resolved) {
+      if (resolved !== `\0${id}`)
+        return null
+      for (const file of bootInputFiles())
+        this.addWatchFile(file)
+      return `export default ${JSON.stringify(bootInputsHash())}`
+    },
+    buildStart() {
+      const problem = check()
+      if (problem && this.environment.mode === 'build')
+        this.error(problem)
+    },
+    configureServer(server) {
+      const problem = check()
+      if (problem)
+        server.config.logger.error(`\n  ✖ ${problem}\n`)
+    },
+  }
+}
+
+// BOOT_ZSTD=1 (the build for Cloudflare Workers static assets, see
+// .github/workflows/deploy.yml): store the boot files under dist/boot/
+// zstd-compressed and say so in a `_headers` file. Cloudflare then sends our bytes
+// as they are to a browser that accepts zstd (all current ones) and re-encodes
+// them for one that doesn't, so the worker fetches them like any other file and
+// the browser decodes them itself. Two reasons: Cloudflare caps a file at 25 MiB
+// (the kernel is 43 MB, the snapshot 31 MB), and it does not compress `.bin`
+// files on its own. Level 19 keeps zstd's window at the 8 MB browsers accept.
+//
+// The same file sets caching. Everything with a content hash in its name (the
+// boot files, and Vite's own output in assets/) may be kept for a year without
+// revalidating; the boot manifest (boot.json), which names the current ones, is
+// always checked. Cloudflare's default for the rest (index.html) is to revalidate.
+//
+// Off by default: a host without `_headers` (and `vite preview`) would serve the
+// compressed bytes unlabelled.
+function zstdBoot(): Plugin {
+  let base = '/'
+  return {
+    name: 'zstd-boot-assets',
+    apply: 'build',
+    configResolved(config) {
+      base = config.base
+    },
+    closeBundle() {
+      if (process.env.BOOT_ZSTD !== '1')
+        return
+      const dist = fileURLToPath(new URL('./dist', import.meta.url))
+      const boot = resolvePath(dist, 'boot')
+      let before = 0
+      let after = 0
+      for (const entry of readdirSync(boot, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile())
+          continue
+        const file = resolvePath(entry.parentPath, entry.name)
+        const raw = readFileSync(file)
+        const packed = zstdCompressSync(raw, { params: { [zlibConstants.ZSTD_c_compressionLevel]: 19 } })
+        writeFileSync(file, packed)
+        before += raw.length
+        after += packed.length
+      }
+      const forever = 'Cache-Control: public, max-age=31536000, immutable'
+      writeFileSync(resolvePath(dist, '_headers'), [
+        `${base}boot/*\n  Content-Encoding: zstd\n  ${forever}\n`,
+        `${base}boot.json\n  Cache-Control: no-cache\n`,
+        `${base}assets/*\n  ${forever}\n`,
+      ].join(''))
+      console.log(`[zstd-boot] dist/boot: ${(before / 1e6).toFixed(1)} MB -> ${(after / 1e6).toFixed(1)} MB`)
     },
   }
 }
@@ -207,6 +300,8 @@ export default defineConfig({
 
   plugins: [
     spaFallback(),
+    bootInputs(),
+    zstdBoot(),
     tcvIcons(),
     vueDevTools(),
     vue(),
@@ -239,6 +334,7 @@ export default defineConfig({
   ],
   worker: {
     format: 'es',
+    plugins: () => [bootInputs()], // the worker is bundled on its own: it imports the hash
   },
   server: {
     // The uv-managed Python dev env lives in ./.venv; don't let its thousands of

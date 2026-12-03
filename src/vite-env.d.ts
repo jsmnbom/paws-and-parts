@@ -9,3 +9,9 @@ declare module '*.vue' {
   const component: DefineComponent<Record<string, unknown>, Record<string, unknown>, unknown>
   export default component
 }
+
+// The hash of what public/boot/ must have been generated from (vite.config.ts).
+declare module 'virtual:boot-inputs-hash' {
+  const hash: string
+  export default hash
+}

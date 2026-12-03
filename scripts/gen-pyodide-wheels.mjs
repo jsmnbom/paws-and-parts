@@ -1,4 +1,9 @@
-// Regenerates the pinned `_WHEEL_URLS` block in src/python/install.py.
+// Regenerates the pinned `WHEEL_URLS` block in src/python/wheels.py.
+//
+// NOT USABLE ON THE NANOCCT BRANCH AS IT STANDS: the pins there name local
+// `+nanocct` wheels (vendor/wheels/) that this script does not serve to micropip,
+// so it would fail or resolve the stock OCP set. scripts/gen-boot-assets.mjs is
+// what turns wheels.py into the boot assets.
 //
 // install.py installs the CAD stack by exact wheel URL with deps=False, so nothing is
 // resolved against PyPI at browser boot. This script does that resolution once, offline:
@@ -18,7 +23,8 @@ import { fileURLToPath } from 'node:url'
 import { loadPyodide, version as pyodideVersion } from 'pyodide'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const INSTALL_PY = resolve(HERE, '../src/python/install.py')
+const INSTALL_PY = resolve(HERE, '../src/python/wheels.py')
+const MOCKS_PY = resolve(HERE, '../src/python/mocks.py')
 const WORKER_TS = resolve(HERE, '../src/worker/pyodide.worker.ts')
 
 const py = readFileSync(INSTALL_PY, 'utf8')
@@ -36,12 +42,12 @@ if (workerVersion && workerVersion !== pyodideVersion) {
 // --- Extract REQUIREMENTS and the mock block straight from install.py (single source). ---
 const reqMatch = /REQUIREMENTS\s*=\s*\[([\s\S]*?)\]/.exec(py)
 if (!reqMatch)
-  throw new Error('Could not find REQUIREMENTS = [...] in install.py')
+  throw new Error('Could not find REQUIREMENTS = [...] in wheels.py / mocks.py')
 const requirements = [...reqMatch[1].matchAll(/"([^"]+)"/g)].map(m => m[1])
 
-const mockMatch = /# === MOCKS START[^\n]*\n([\s\S]*?)\n# === MOCKS END ===/.exec(py)
+const mockMatch = /# === MOCKS START[^\n]*\n([\s\S]*?)\n# === MOCKS END ===/.exec(readFileSync(MOCKS_PY, 'utf8'))
 if (!mockMatch)
-  throw new Error('Could not find MOCKS START/END markers in install.py')
+  throw new Error('Could not find MOCKS START/END markers in wheels.py / mocks.py')
 const mockBlock = mockMatch[1]
 
 console.error(`[gen] pyodide ${pyodideVersion}; resolving ${requirements.length} requirements…`)
@@ -49,7 +55,7 @@ const pyodide = await loadPyodide()
 pyodide.setStdout({ batched: () => {} })
 pyodide.setStderr({ batched: t => console.error('[py]', t) })
 // Same built-in roots the worker preloads, so resolution mirrors runtime exactly.
-await pyodide.loadPackage(['micropip', 'numpy', 'svgwrite', 'typing-extensions', 'pydantic'])
+await pyodide.loadPackage(['micropip', 'numpy', 'typing-extensions', 'pydantic'])
 
 pyodide.globals.set('_reqs', pyodide.toPy(requirements))
 // The block only *declares* the mocks (`_mock` appends to `_MOCKS`; the worker writes
@@ -77,7 +83,7 @@ const wheelUrls = packages
 
 // Report the built-in roots the wheels depend on, so the worker's loadPackage list can
 // be kept in sync by hand (it must, since deps=False won't pull them).
-const MOCKS = new Set(['cadquery-ocp-novtk', 'ezdxf', 'ipython', 'lib3mf', 'requests', 'scikit-learn', 'scipy', 'sympy', 'threejs-materials'])
+const MOCKS = new Set(['cadquery-ocp-novtk', 'ezdxf', 'ipython', 'lib3mf', 'requests', 'scikit-learn', 'scipy', 'svgwrite', 'sympy', 'threejs-materials'])
 const byName = Object.fromEntries(packages.map(p => [p.name.toLowerCase(), p]))
 const builtinRoots = new Set()
 for (const p of packages) {
@@ -102,5 +108,5 @@ if (updated === py && !py.includes(block)) {
 }
 writeFileSync(INSTALL_PY, updated)
 
-console.error(`\n[gen] wrote ${wheelUrls.length} wheel URLs to src/python/install.py`)
+console.error(`\n[gen] wrote ${wheelUrls.length} wheel URLs to src/python/wheels.py`)
 console.error(`[gen] built-in roots these wheels need (verify worker loadPackage list): ${[...builtinRoots].sort().join(', ')}`)

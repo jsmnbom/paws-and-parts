@@ -1,27 +1,22 @@
-name: Deploy static content to Pages
+name: Deploy to Cloudflare
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
-# Sets the GITHUB_TOKEN permissions to allow deployment to GitHub Pages
+# contents: write only to read the draft release the input wheels are on (a draft
+# is invisible to a read-only token). Nothing here writes to the repository.
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 # Allow one concurrent deployment
 concurrency:
-  group: pages
+  group: deploy
   cancel-in-progress: true
 
 jobs:
-  # Single deploy job since we're just deploying
   deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -41,21 +36,29 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
-      - name: Setup Pages
-        id: pages
-        uses: actions/configure-pages@v5
+      # The kernel and the packages ported to it are not on PyPI: one tar on a
+      # draft release, unpacked into vendor/wheels/.
+      - name: Fetch input wheels
+        run: pnpm fetch:wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
 
+      # Everything Python boots from (public/boot/), made from the wheels pinned
+      # in src/python/wheels.py.
+      - name: Generate boot assets
+        run: pnpm gen:boot
+
+      # BOOT_ZSTD: store the boot files zstd-compressed with a _headers file, which
+      # is what gets them under Cloudflare's 25 MiB per-file limit.
       - name: Build
         run: pnpm build
         env:
-          BASE_URL: ${{ steps.pages.outputs.base_path }}/
+          BOOT_ZSTD: '1'
           GIT_HASH: ${{ github.sha }}
 
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Deploy
+        uses: cloudflare/wrangler-action@v3
         with:
-          path: dist/
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy

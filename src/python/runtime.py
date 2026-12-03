@@ -1,7 +1,7 @@
 """Worker orchestration: tessellate build123d geometry with ocp-tessellate and
 post it to the JS viewer, plus schema / build / export helpers for the worker.
 
-Exec'd once at boot, after ``install.py``. It boots *without* a design (the
+Exec'd once at boot, after ``lazy_imports.py``. It boots *without* a design (the
 active design is bound later by ``reload_design``).
 
 ``show`` reproduces what ocp-tessellate's ``export_three_cad_viewer_js`` does,
@@ -26,6 +26,23 @@ from ocp_tessellate.utils import numpy_to_json
 from pydantic import ValidationError
 
 from proto import BaseModel, Design, Report, clear_memo, fast_patch, load_design, memo_stats
+
+# nanocct experiment: the trimmed nanocct build leaves the IGES toolkit out, so
+# ``IGESControl_Controller`` is a placeholder that raises when used. build123d's
+# ``export_step`` calls ``IGESControl_Controller.Init_s()`` only to register IGES
+# parameters, which STEP export doesn't need — stand a no-op in when it's missing.
+import build123d.exporters3d as _exporters3d
+
+try:
+  _exporters3d.IGESControl_Controller.Init_s()
+except NotImplementedError:
+
+  class _NoIGES:
+    @staticmethod
+    def Init_s():
+      return True
+
+  _exporters3d.IGESControl_Controller = _NoIGES
 
 # The one Design subclass the active design module defines. All schema / build /
 # export / analyze flows go through this handle — the seam, bound in one place

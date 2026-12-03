@@ -310,7 +310,7 @@ def outline_svg(outline: Shape | Sequence[Shape]) -> dict:
 
   ExportSVG pulls in ezdxf only for colour handling; the Pyodide worker mocks
   ezdxf but gives ``ezdxf.colors`` a real ``RGB``/``aci2rgb`` so this path works
-  there too (see ``install.py``)."""
+  there too (see ``mocks.py``)."""
   exporter = ExportSVG()
   exporter.add_shape(outline)
   bio = io.BytesIO()

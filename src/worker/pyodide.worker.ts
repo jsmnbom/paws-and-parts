@@ -19,10 +19,11 @@ import type {
   WorkerRequest,
   WorkerResponse,
 } from '../lib/protocol'
-import installSrc from '../python/install.py?raw'
 import labStubsSrc from '../python/lab_stubs.py?raw'
+import lazyImportsSrc from '../python/lazy_imports.py?raw'
 import protoSrc from '../python/proto.py?raw'
 import runtimeSrc from '../python/runtime.py?raw'
+import BOOT_INPUTS_HASH from 'virtual:boot-inputs-hash'
 
 const PYODIDE_VERSION = 'v314.0.7'
 const PYODIDE_INDEX_URL = `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full/`
@@ -76,10 +77,8 @@ function boot(stage: string, progress: number) {
 // (`lab:<name>`), so a profile of this worker (Firefox Profiler's marker chart,
 // Chrome's Performance panel "Timings" track) shows which stage each sample
 // belongs to. Python is opaque to a JS profiler, so Python measures from its
-// side too, over `host_bridge.measure`: install.py splits "install wheels" into
-// the OCP wheel's fetch and install and the rest, and the slow imports inside
-// `import build123d` are timed by IMPORT_TIMING_ON below. Both nest under their
-// stage.
+// side too, over `host_bridge.measure`: the slow imports inside `import build123d`
+// are timed by IMPORT_TIMING_ON below, and nest under that stage.
 
 function measure(name: string, start: number, end: number = performance.now(), summarize = false) {
   performance.measure(`lab:${name}`, { start, end })
@@ -123,27 +122,117 @@ builtins.__import__ = _timed_import
 `
 const IMPORT_TIMING_OFF = 'builtins.__import__ = _import\ndel _timed_import, _import, _perf\n'
 
+// Everything Python boots from is made ahead of time by scripts/gen-boot-assets.mjs
+// (`pnpm gen:boot`) and served from public/boot/:
+//   snapshot.bin   a memory snapshot of the bare interpreter, the stdlib our boot
+//                  uses already imported, which loadPyodide restores
+//   site.bin       all of site-packages in one file (see restoreSite)
+//   wasm/          the compiled modules (the kernel, numpy, pydantic_core)
+// each named by a hash of its contents, and public/boot.json, the manifest that
+// lists the current names, the Pyodide version and a hash of what they were made
+// from. Nothing is installed at boot, and there is no slower path without these files.
+const BOOT_ASSETS_URL = new URL(`${import.meta.env.BASE_URL}boot/`, self.location.origin).href
+
+interface BootManifest {
+  pyodide: string
+  /** Hash of the generator's inputs; must equal the one vite.config.ts computes. */
+  inputs: string
+  snapshot: string
+  image: string
+  /** Compiled modules in load order: the file under public/boot/ and the path its
+   * wheel would have installed it to. */
+  wasm: { file: string, path: string }[]
+}
+
+const REGENERATE = 'Run `pnpm gen:boot` and reload.'
+
+async function fetchBootAsset(name: string): Promise<Response> {
+  const res = await fetch(`${BOOT_ASSETS_URL}${name}`)
+  // A dev server answers a missing file with index.html, status 200.
+  if (!res.ok || (res.headers.get('content-type') ?? '').includes('text/html'))
+    throw new Error(`Boot asset boot/${name} is missing. ${REGENERATE}`)
+  return res
+}
+
+async function fetchBootBytes(name: string): Promise<Uint8Array> {
+  return new Uint8Array(await (await fetchBootAsset(name)).arrayBuffer())
+}
+
+async function fetchManifest(): Promise<BootManifest> {
+  const manifest: BootManifest = await (await fetchBootAsset('../boot.json')).json()
+  // Bytecode and the snapshot are specific to one Pyodide release.
+  if (`v${manifest.pyodide}` !== PYODIDE_VERSION)
+    throw new Error(`Boot assets are for Pyodide ${manifest.pyodide}, the worker loads ${PYODIDE_VERSION}. ${REGENERATE}`)
+  // The image bakes in the wheels and the mocks: after a change to either (or to
+  // the generator) it would silently be the old ones.
+  if (manifest.inputs !== BOOT_INPUTS_HASH)
+    throw new Error(`Boot assets are out of date (made from inputs ${manifest.inputs}, now ${BOOT_INPUTS_HASH}). ${REGENERATE}`)
+  return manifest
+}
+
+/**
+ * Lay the site-packages image down: u32 header length, a JSON header
+ * `{dirs, files: [path, size][]}`, then every file's contents end to end. Each file
+ * becomes a view into the one buffer (`canOwn`), so nothing is copied or unpacked.
+ */
+function restoreSite(image: Uint8Array): void {
+  const headerSize = new DataView(image.buffer, image.byteOffset).getUint32(0, true)
+  const header: { dirs: string[], files: [string, number][] } = JSON.parse(new TextDecoder().decode(image.subarray(4, 4 + headerSize)))
+  for (const dir of header.dirs)
+    pyodide.FS.mkdirTree(dir)
+  let offset = 4 + headerSize
+  for (const [path, size] of header.files) {
+    pyodide.FS.writeFile(path, image.subarray(offset, offset + size), { canOwn: true })
+    offset += size
+  }
+}
+
 async function initialize(): Promise<void> {
   const bootStart = performance.now()
   boot('Loading Python runtime…', 0.05)
-  const mod = await span('fetch pyodide.mjs', () => import(/* @vite-ignore */ `${PYODIDE_INDEX_URL}pyodide.mjs`))
-  pyodide = await span('loadPyodide', () => mod.loadPyodide({ indexURL: PYODIDE_INDEX_URL }))
+  const manifestPromise = fetchManifest()
+  // The compiled modules. Inside a wheel they could only be compiled from bytes,
+  // on this thread, every boot. Served as files they compile as they stream in,
+  // off this thread, while Python starts — and the browser can keep the compiled
+  // code for next time.
+  const wasmStart = performance.now()
+  const wasmModules: Promise<(WebAssembly.Module | null)[]> = manifestPromise
+    .then(manifest => Promise.all(manifest.wasm.map(({ file }) =>
+      WebAssembly.compileStreaming(fetch(`${BOOT_ASSETS_URL}${file}`)).catch((err) => {
+        console.warn(`[lab] ${file} could not be stream-compiled, loading it as a file:`, err)
+        return null
+      }),
+    )))
+    .then((modules) => {
+      measure('compile wasm (streamed, in parallel)', wasmStart, performance.now(), true)
+      return modules
+    })
+  wasmModules.catch(() => {}) // a missing manifest is reported below, once
+  const sitePromise = manifestPromise.then(manifest => fetchBootBytes(manifest.image))
+  sitePromise.catch(() => {})
+  const [mod, snapshot, manifest] = await Promise.all([
+    span('fetch pyodide.mjs', () => import(/* @vite-ignore */ `${PYODIDE_INDEX_URL}pyodide.mjs`)),
+    span('fetch snapshot', () => manifestPromise.then(m => fetchBootBytes(m.snapshot))),
+    manifestPromise,
+  ])
+  try {
+    pyodide = await span('loadPyodide (snapshot)', () => mod.loadPyodide({ indexURL: PYODIDE_INDEX_URL, _loadSnapshot: snapshot }))
+    // Everything the snapshot's interpreter did is shared by every visitor,
+    // including the seed `random` took when it was imported: take a fresh one.
+    pyodide.runPython('import sys\nif "random" in sys.modules:\n    import random\n    random.seed()\n')
+  }
+  catch (err) {
+    // E.g. a snapshot made by a different Pyodide build (it checks a build id).
+    console.warn('[lab] memory snapshot unusable, booting without it:', err)
+    pyodide = await span('loadPyodide', () => mod.loadPyodide({ indexURL: PYODIDE_INDEX_URL }))
+  }
 
   pyodide.setStdout({ batched: (text: string) => broadcast({ type: 'log', stream: 'stdout', text }) })
   pyodide.setStderr({ batched: (text: string) => broadcast({ type: 'log', stream: 'stderr', text }) })
 
   boot('Loading Python packages…', 0.15)
-  // The built-in deps our pinned wheels need: install.py puts the wheels in itself,
-  // by URL with no resolver (and without micropip, whose import alone cost 0.3 s of
-  // boot), so their built-in dependencies must be loaded here. loadPackage resolves each one's transitive built-in deps from
-  // Pyodide's own lock — no PyPI round-trips. Keep in sync with install.py's
-  // REQUIREMENTS / _WHEEL_URLS (see gen-pyodide-wheels.mjs).
-  await span('loadPackage (built-ins)', () => pyodide.loadPackage([
-    'numpy',
-    'svgwrite',
-    'typing-extensions',
-    'pydantic',
-  ]))
+  const site = await span('fetch site image', () => sitePromise)
+  await span('restore site-packages', () => restoreSite(site))
 
   // Bridge: Python (runtime.py's show()) calls builtins.send_data_to_js(payload,
   // "DATA") to hand the tessellated Shapes JSON straight to the main thread.
@@ -161,13 +250,34 @@ async function initialize(): Promise<void> {
     'import builtins, host_bridge\nbuiltins.send_data_to_js = host_bridge.send_data_to_js\n',
   )
 
-  boot('Installing CAD kernel (OCP.wasm)…', 0.25)
-  // install.py's stub modules import lab_stubs, and so does its lazy-import setup,
-  // so it must be a real importable module (home dir is on sys.path, as for proto).
+  boot('Loading CAD kernel (nanocct)…', 0.25)
+  // The stub modules in the image import lab_stubs, and so does lazy_imports.py, so it
+  // must be a real importable module (home dir is on sys.path, as for proto).
   pyodide.FS.writeFile('/home/pyodide/lab_stubs.py', new TextEncoder().encode(labStubsSrc))
-  await span('install wheels', () => pyodide.runPythonAsync(installSrc))
+  await span('lazy imports', () => pyodide.runPythonAsync(lazyImportsSrc))
+  // Hand Emscripten each stream-compiled module as an already-loaded library under
+  // the path its wheel would have installed it to, in the order the wheels would
+  // have loaded them. Python's import system still looks for the file, and the
+  // empty one in the image will do: Emscripten answers the dlopen from its table.
+  // A module that could not be prepared gets its real bytes there instead, and
+  // loads the ordinary way when it is imported.
+  await span('instantiate wasm', async () => {
+    const em = pyodide._module
+    const modules = await wasmModules
+    for (const [i, { file, path }] of manifest.wasm.entries()) {
+      try {
+        if (!modules[i])
+          throw new Error('not compiled')
+        em.preloadedWasm[path] = await em.loadWebAssemblyModule(modules[i], { loadAsync: true, nodelete: true }, path, {})
+      }
+      catch (err) {
+        console.warn(`[lab] ${file} not preloaded, loading it as a file:`, err)
+        pyodide.FS.writeFile(path, await fetchBootBytes(file))
+      }
+    }
+  })
 
-  // import build123d runs actual import logic for the build123d + OCP and is the
+  // import build123d runs actual import logic for the build123d + nanocct and is the
   // slowest part of the boot process
   boot('Loading build123d…', 0.5)
   await pyodide.runPythonAsync(IMPORT_TIMING_ON)
@@ -493,7 +603,7 @@ if (import.meta.hot) {
   // reboot) and the Generator re-selects the fresh source via `reload-design`.
   //
   // Any change to code that *is* in the worker graph (worker code,
-  // proto/runtime/install.py) still needs a fresh interpreter — full reload.
+  // proto/runtime/lazy_imports.py) still needs a fresh interpreter — full reload.
   import.meta.hot.accept(() => {
     broadcast({ type: 'reload' });
     (globalThis as unknown as SharedWorkerGlobalScope).close()

@@ -8,7 +8,9 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
-    "gen:wheels": "node scripts/gen-pyodide-wheels.mjs"
+    "gen:wheels": "node scripts/gen-pyodide-wheels.mjs",
+    "gen:boot": "node scripts/gen-boot-assets.mjs",
+    "fetch:wheels": "mkdir -p vendor/wheels && gh release download nanocct-wheels-1 --pattern nanocct-wheels.tar --output - | tar -x -C vendor/wheels"
   },
   "dependencies": {
     "@iconify-json/lucide": "^1.2.116",

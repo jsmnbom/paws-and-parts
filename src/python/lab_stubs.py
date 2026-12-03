@@ -6,16 +6,16 @@ dependency can't simply be left out or imported late. Two stand-ins, both of whi
 survive that import-time handling without ``unittest.mock`` (whose own import costs
 more than most of what it replaced):
 
-* ``Stub`` — for a package that is **not installed** (``install.py``'s mocks: ezdxf,
+* ``Stub`` — for a package that is **not installed** (``mocks.py``: ezdxf,
   IPython, lib3mf, threejs-materials). It accepts anything import-time code does
   with it and stays a stub for ever, as a ``MagicMock`` would — except that *calling*
   one raises ``StubbedError``, so a code path that really needs the package fails
   there, by name.
 
 * ``lazy(...)`` — for a package that **is installed** but only needed on a code path
-  most designs never reach (fontTools for text, svgelements for SVG import). The
-  import yields placeholders; the first real use of one imports the package for real
-  and swaps every placeholder a module holds for the object it stood for.
+  most designs never reach (svgelements for SVG import, ocp_gordon). The import
+  yields placeholders; the first real use of one imports the package for real and
+  swaps every placeholder a module holds for the object it stood for.
 
 The worker writes this file next to ``proto.py`` so the mock modules can import it.
 """
@@ -57,7 +57,7 @@ class Stub:
     # back another stub and let it fail somewhere unrelated (or not at all).
     raise StubbedError(
       f"{self._name} was called, but its package is stubbed out in the browser build "
-      "(see the MOCKS block in install.py)"
+      "(see src/python/mocks.py)"
     )
 
   def __getitem__(self, key):
