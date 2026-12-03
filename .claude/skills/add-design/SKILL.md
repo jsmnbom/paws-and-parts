@@ -6,9 +6,12 @@ description: How to add a new parametric design to the build123d-lab gallery (sr
 # Adding a design
 
 A design is one directory, `src/designs/<slug>/`, holding `design.py` and an
-optional `thumb.png`. **That is the whole registration step.** `manifest.ts`
-globs `./*/design.py` and scrapes the metadata from the source text, so no
-manifest, router, or icon edit is needed. The design is reachable at
+optional `thumb.png`. **That is the whole registration step.** The
+`designIndex()` Vite plugin (`vite.config.ts`) finds every `*/design.py` and
+scrapes the metadata from the source text, and `manifest.ts` picks up the thumb
+and derives link icons from the URL host, so no manifest, router, or icon edit is
+needed. (A new design directory needs a dev-server page reload, which the plugin
+triggers itself.) The design is reachable at
 `/m/<slug>` and its gallery card sorts finished → experimental → blank.
 
 The contract is `src/python/proto.py` — read its module docstring before writing

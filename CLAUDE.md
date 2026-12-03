@@ -31,6 +31,7 @@ pnpm gen:boot         # build public/boot/ from the wheels; rerun after changing
 pnpm dev              # Vite dev server (http://localhost:5173)
 pnpm typecheck        # vue-tsc --noEmit
 pnpm build            # typecheck + production build to dist/
+pnpm exec eslint .    # lint (@antfu/eslint-config; there is no `pnpm lint` script)
 uv run ruff format src/python   # formatting only (see below)
 ```
 
@@ -87,10 +88,16 @@ A design module exposes exactly one **`Design` subclass**:
   `__urls__` is for *outbound* links only: `manifest.ts` appends a "Source" link
   pointing at that design's own `design.py` at the build's commit (`__GIT_HASH__`,
   `HEAD` in a dev build), so no design hardcodes a repo URL.
-  `manifest.ts` scrapes them from the source text for the gallery card / generator
-  footer (co-located so they can't drift; no Python boot needed to read them).
+  They are scraped from the source text at build time by the `designIndex()` Vite
+  plugin (`vite.config.ts`, served as `virtual:design-index`) for the gallery card /
+  generator footer (co-located so they can't drift; no Python boot needed to read
+  them, and the gallery downloads no `design.py`). `manifest.ts` adds the rest
+  (link icons, the source URL, thumbs, the sort) and `loadSource(slug)`, which
+  fetches one design's source on demand (a lazy glob, one chunk per design).
 - The generator header has a **Screenshot** button that saves a clean PNG of the
-  current view (via the viewer's `captureScreenshot`, axes/marker stripped). It's a
+  current view (Viewer's `captureScreenshot`: three-cad-viewer's
+  `captureView({ view: 'current' })` with the axes hidden, so no axes or
+  orientation marker). It's a
   general-purpose save, and also the way to make a design's gallery-card
   **thumbnail**: an optional `src/designs/<slug>/thumb.png` (globbed by
   `manifest.ts`; cards fall back to a box icon when absent) — take a screenshot and
@@ -118,7 +125,10 @@ Keep the contract clean; don't leak chain-specifics into
   render). A field's **attribute docstring** is its description — `proto.BaseModel`
   sets `use_attribute_docstrings=True`, which is why `reload_design` must give the
   design a real module identity (below). Add a new parameter type by adding a
-  helper there + a branch in `ParamField.vue`. All four also take
+  helper there + a branch in `ParamField.vue` (the widgets themselves are the app's
+  own primitives in `src/components/ui/`: `Slider`, `NumberInput` — a native
+  number input snapped to its step and clamped on blur/Enter with the unit as plain suffix text —
+  `Switch`, `Select`, …). All four also take
   `recenter=True` (the chain's `layout`): the viewer normally holds the user's
   camera across rebuilds, but a flagged field — like applying a preset, which
   always does it — reframes on the new geometry instead (`Viewer.resetView()`);
@@ -168,22 +178,45 @@ Data flows main thread ↔ worker over a typed message protocol in
 `src/lib/protocol.ts` (`WorkerRequest`/`WorkerResponse`). Read it first when
 touching cross-boundary code.
 
+- **Entry and early engine start.** `index.html`'s one script is `src/boot.ts`
+  (`async`, a few KB): it constructs the engine's SharedWorker before the app has
+  even downloaded, keeping its port unstarted (a `MessagePort` queues messages, so
+  no boot progress is lost), then `import('./main')`. It is the only entry because
+  Vite merges all of an HTML file's module scripts into one; the build's
+  `preloadApp()` plugin (`vite.config.ts`) adds `<link rel="modulepreload">` for the
+  `main` chunk and its static imports and a `<link rel="stylesheet">` for its CSS to
+  `dist/index.html`, so they download alongside the boot entry. `startEngine()` is
+  the one place the worker URL is built (so every tab reaches the same SharedWorker)
+  and is idempotent; `useDesignWorker.connect()` adopts its port. On a connection
+  that looks metered, `src/lib/dataConsent.ts` (plain functions, no Vue;
+  `useDataConsent` is the reactive wrapper; key `lab-data-consent`) holds the
+  engine back until the user agrees (`DataWarning`, shown by `Generator.vue`), and
+  `boot.ts` also records whether the browser can run it at all.
 - **Routing / views.** `src/main.ts` uses `createWebHistory` (real paths, no hash;
   `BASE_URL` carries a subpath if the host needs one). `/` → `src/views/Gallery.vue` (design cards
   from `manifest.ts`); `/m/:slug` → `src/views/Generator.vue` (the form+viewer for
-  one design). `App.vue` constructs the **one** worker at the app root and
-  `provide()`s it (`designWorkerKey`) so its boot warms while the gallery is
+  one design). `App.vue` creates the **one** `useDesignWorker` at the app root and
+  `provide()`s it (`designWorkerKey`) so the boot warms while the gallery is
   browsed; both views inject it. Deep links are the host's job: on Cloudflare
   `wrangler.jsonc` serves `index.html` for unknown paths (`dist/404.html`, from the
   `spaFallback` Vite plugin, is the same trick for hosts like GitHub Pages).
+- **Prefetch.** `src/lib/prefetch.ts` warms the generator in idle time (with a
+  `setTimeout` fallback where `requestIdleCallback` is missing): when the engine
+  reaches `ready` (`App.vue`) it imports `AppContent` and `Viewer` (three.js +
+  three-cad-viewer, ~1.5 MB), and on hover/focus of a gallery card also that
+  design's `loadSource(slug)`. While the engine is held back for data consent it
+  skips the Viewer. It imports the same modules the app lazy-loads, so it shares
+  their chunks.
 - `src/worker/pyodide.worker.ts` — boots Pyodide once, then serves requests. Boot
   installs nothing: it restores a memory snapshot, lays site-packages down from one
   image and preloads the stream-compiled wasm modules (all from `public/boot/`, see
   "Python packages and boot assets"), then runs `lazy_imports.py` → `import
   build123d` → writes `proto.py` to the FS (it must be *importable*) → `runtime.py`.
-  Each stage is timed, and the worker logs a one-line `boot …s:` summary. It
-  boots with **no design**; the main thread sends `reload-design` (a bundled
-  design's source) to bind one. A `host_bridge` JsModule lets
+  The boot manifest is baked into the worker bundle (`virtual:boot-manifest`), so
+  it starts fetching the snapshot, site image and wasm on its first tick, alongside
+  Pyodide's own script. Each stage is timed, and the worker logs a one-line
+  `boot …s:` summary. It boots with **no design**; the main thread sends
+  `reload-design` (a bundled design's source) to bind one. A `host_bridge` JsModule lets
   Python post the tessellated Shapes tree straight to the main thread. Scheduler
   runs one Python call at a time: design reloads and builds **coalesce to
   latest-wins**, exports are FIFO. A build runs as **three Python calls**
@@ -207,37 +240,60 @@ touching cross-boundary code.
   is what lets pydantic resolve the design's string annotations *and* read each
   field's attribute docstring back out of the source. A failed load restores the
   previous module and leaves `ActiveDesign` bound.
-- `src/composables/useDesignWorker.ts` — worker lifecycle + reactive state (schema,
-  shapes, `buildStage`/`buildPending`, fieldErrors, `buildError` (the form-level
-  message), `shapesStale` (latest build failed, viewer shows an older result),
-  report, `reloadError`, `reloading`), debounced `build` and `reloadDesign`, export. `build`'s debounce is
+- `src/composables/useDesignWorker.ts` — the engine (port, boot status/stage/progress/
+  error, `connect`, the message router, exports) and the active design's state
+  (schema, presets, shapes, `buildStage`/`buildPending`, fieldErrors, `buildError`
+  (the form-level message), `shapesStale` (latest build failed, viewer shows an
+  older result), report, `reloadError`, `reloading`), handed out readonly.
+  `selectDesign(slug, source)` (source may be a promise, e.g. `loadSource(slug)`)
+  resets the design state and sends `reload-design`; plus debounced `build` and
+  export. `build`'s debounce is
   asymmetric: a change following a lull (> `BUILD_IDLE_GAP_MS`) is a deliberate act
   and dispatches immediately, one on the heels of another is part of a burst and
   only its settling value is built (`BUILD_TRAILING_MS`). `buildStage` is what the
   worker is doing right now; `BuildProgress.vue` draws it as a hairline bar over
   the viewer (hidden for the first 200 ms, so quick rebuilds pass unremarked).
+- `AppContent.vue` (the form + viewer body) is layout and wiring; its logic lives in
+  `src/composables/`: `useParams` (seeding defaults → stored → URL, writing the URL
+  and storage back, `changedFromDefaults`, "Reset all", the recenter key),
+  `usePresets` (matching, applying, "· edited"), `useErrorToast` (one toast per
+  distinct message), and `src/lib/download.ts` (shared by screenshot and export).
 - `src/components/` — `BootProgress`, `BuildProgress` (the per-build bar, distinct
-  from the boot bar), `ParamForm` (+ `ParamField`, one control), `Viewer`
-  (three-cad-viewer
-  wrapper), `PrintabilityPanel`, `ShapeSelect`, `ShapePreview`, `AppContent` (the
-  form + viewer body), `CodeEditor` (lazy Monaco; loads only when the source view is
-  first opened, so Monaco never touches the main bundle). The source view is
-  **read-only** and presented as a layer that slides over the form inside the
-  controls pane (a "Code" button in the header opens it; ✕ / Esc closes it) — live
-  edits hot-swapping the design on every keystroke outran the error surface, so
-  `CodeEditor` doesn't emit and `AppContent` doesn't call `reloadDesign`. With no
+  from the boot bar), `DataWarning`, `GeneratorHeader`, `ParamForm` (+ `ParamField`,
+  one control), `Viewer` (three-cad-viewer wrapper), `PrintabilityPanel`,
+  `ShapeSelect`, `ShapePreview`, `PresetStrip` (preset chips + the one "Reset all"),
+  `ExportFooter` (split export button + per-design links), `SourcePanel`,
+  `CodeEditor` (lazy Monaco, trimmed to `edcore.main` + the Python grammar with only
+  `editor.worker`; loads only when the source view is first opened, so Monaco never
+  touches the main bundle). The source view (`SourcePanel`) is **read-only** and
+  presented as a layer that slides over the form inside the controls pane (a "Code"
+  button in the header opens it; ✕ / Esc closes it) — live edits hot-swapping the
+  design on every keystroke outran the error surface, so `CodeEditor` doesn't emit
+  and nothing reloads the design from it. With no
   authoring path, `BLANK` designs are filtered out of the gallery
   (`src/views/Gallery.vue`) while still reachable at `/m/<slug>`.
+- `src/components/ui/` — the app's own UI primitives over reka-ui (headless) or
+  native elements: `Button`, `Badge`, `Alert`, `Progress`, `Switch`, `Slider`,
+  `NumberInput`, `FormField`, `Select`, `DropdownMenu`, `Popover`, `Tooltip`,
+  `Toaster`, `SplitPane`. Icons are plain classes (`<span class="i-lucide-info" />`).
+  `SplitPane` is the controls | viewer split: a pointer-drag handle, the controls
+  width in rem clamped 18–44; below `lg` the panes stack with the viewer on top at
+  45svh.
+- Toasts: `useToast()` (`src/composables/useToast.ts`) is a module-level list
+  (`add` / `remove`); `App.vue` mounts the `Toaster` lazily with the first toast.
 - Failures are loud: a build error is an alert at the *top* of `ParamForm`, a
-  toast (`AppContent`, one per distinct message; also for "Analysis failed" and
-  export failures) and, while `shapesStale`, a banner over the viewer whose "Show
-  error" scrolls the form to it.
+  toast (`useErrorToast` in `AppContent`, one per distinct message; also for
+  "Analysis failed", and `ExportFooter` toasts export failures) and, while
+  `shapesStale`, a banner over the viewer whose "Show error" scrolls the form to it.
 - `localStorage` keys: `lab-params:<slug>` (the last non-default params per design,
   in the URL's encoding; seeded as defaults → stored → URL query, cleared by
-  "Reset all"), `lab-export-format`, `lab-layout` (pane sizes).
-- `vite.config.ts`'s `tcvIcons()` also strips three-cad-viewer's page-level
-  `body { overflow: hidden; user-select: none }` rule, which otherwise stays loaded
-  after visiting a generator and stops the gallery scrolling.
+  "Reset all"), `lab-export-format`, `lab-layout` (the controls pane width in rem,
+  a bare number), `lab-data-consent` (`"true"` once granted).
+- `vite.config.ts`'s `tcvIcons()` recolours three-cad-viewer's inline-SVG icons
+  with literals from `uno.config.ts`'s `palette` (a data URI can't use `var()`),
+  and strips tcv's page-level `body { overflow: hidden; user-select: none }` rule,
+  which otherwise stays loaded after visiting a generator and stops the gallery
+  scrolling.
 
 Full regeneration on every parameter change (no incremental updates) — each
 change re-runs `ActiveDesign(params)` and re-tessellates the whole design. First
@@ -247,7 +303,7 @@ covers it and is a separate UI state from the sub-second per-build bar (`BuildPr
 In dev, editing a `src/designs/<slug>/design.py` triggers a Vite page reload;
 because the **SharedWorker survives page reloads**, the page reconnects to the
 already-booted backend (no Pyodide reboot) and the Generator re-selects the fresh
-source via `reload-design` — effectively a hot-swap with no boot bar. Editing an engine asset (worker/`proto.py`/`runtime.py`/…) still does a full
+source (`selectDesign`, i.e. `reload-design`) — effectively a hot-swap with no boot bar. Editing an engine asset (worker/`proto.py`/`runtime.py`/…) still does a full
 reload *and* reboots the interpreter (those are in the worker's import graph).
 
 ## Python packages and boot assets — these move together
@@ -269,7 +325,10 @@ half in `scripts/boot_image.py`) and served from `public/` (git-ignored):
   with the stdlib modules the boot imports already imported (private Pyodide API:
   `_makeSnapshot` / `_loadSnapshot`). It cannot hold packages.
 - `boot.json` — the manifest: those file names, the Pyodide version, and a hash of
-  the generator's inputs.
+  the generator's inputs. The browser never fetches it: `bootInputs()` bakes it
+  into the worker bundle at build time (`virtual:boot-manifest`, watched in dev;
+  `null` when it hasn't been generated, which the worker reports as "run
+  `pnpm gen:boot`"). It stays in `dist/` as the record of what was built.
 
 The generator boots the app in Node from the image it is about to write (once
 plainly, once on the snapshot), so a bad trim or mock fails there, not in the
@@ -298,13 +357,15 @@ browser.
 
 **Staleness is enforced.** The manifest records the inputs' hash; a Vite plugin
 (`bootInputs` in `vite.config.ts`) gives the worker the current hash
-(`virtual:boot-inputs-hash`) and fails `pnpm build` on a mismatch. So after
-changing any input, run `pnpm gen:boot` — until then the worker refuses to boot
-with that instruction.
+(`virtual:boot-inputs-hash`) and fails `pnpm build` on a mismatch (the dev server
+logs it instead). So after changing any input, run `pnpm gen:boot` — until then
+the worker refuses to boot with that instruction.
 
 Coupled invariants still kept by hand:
 - `PYODIDE_VERSION` in `pyodide.worker.ts` **must equal** the `pyodide`
-  devDependency (the worker checks the manifest's version against it).
+  devDependency and the manifest's version. `bootInputs()` checks all three at
+  build start (failing `pnpm build`, logging in dev), and the worker checks the
+  baked manifest's version against its own at boot.
 - `typing-extensions`: build123d 0.13 needs ≥ 4.16 but Pyodide 314.x ships 4.15, so
   the generator leaves Pyodide's out (`BUILTINS_REPLACED`) and `WHEEL_URLS` carries
   the PyPI wheel. Drop that once Pyodide's own is new enough.
@@ -336,9 +397,32 @@ does not compress `.bin` itself. The same `_headers` gives the content-hashed fi
 revalidate. A plain `pnpm build` (no `BOOT_ZSTD`) is for hosts without `_headers`
 and for `vite preview`.
 
+## Styling (UnoCSS)
+
+UI is UnoCSS (`uno.config.ts`: presetWind4 + presetIcons, with lucide and
+simple-icons as build-time icon data) and reka-ui; there is no component library or
+Tailwind. Light only. Things that trip contributors up:
+
+- **Class and icon names must be full literals** in a file the app imports (`.vue`
+  and `.ts` under `src/` are scanned). Uno generates only what it finds in the
+  source, so `` `i-simple-icons-${host}` `` or `` `text-${color}-500` `` built at
+  runtime renders nothing; map to whole names instead (as `manifest.ts`'s
+  `ICON_BY_HOST` and the `PrintabilityPanel` icon maps do).
+- **`hover:` only applies where the device can hover**: a custom variant wraps it
+  in `@media (hover: hover)`, so a tap doesn't leave the hover style stuck. Use
+  `active:` (or a state attribute) for touch feedback.
+- **Uno's output sits in cascade layers** (`properties, theme, base, uno`), so any
+  unlayered CSS — three-cad-viewer's and Monaco's stylesheets, scoped `<style>` in
+  components — beats the reset and every utility regardless of specificity or
+  order. To override tcv, write plain CSS (`Viewer.vue` does, using the
+  `--c-primary-*` / `--c-neutral-*` palette variables from the preflight).
+- Shortcuts for the repeated bits (`btn-*`, `field-label`, `label-caps`,
+  `input-base`, `panel-float`, …) live in `uno.config.ts`.
+
 ## Linting / type-checking
 
-`ruff` is **formatting only** — `[tool.ruff.lint] select = []` makes `ruff check`
+ESLint is `@antfu/eslint-config` (`pnpm exec eslint .`; `--fix` applies its
+formatting rules). `ruff` is **formatting only** — `[tool.ruff.lint] select = []` makes `ruff check`
 a no-op. Type-checking of `src/python` is Pylance (Pyright) in the editor (see
 `.vscode/settings.json`), against `cadquery-ocp-stubs` (the native env is still
 stock OCP; see the `pyproject.toml` note above).

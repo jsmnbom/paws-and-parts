@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { useToast } from '@nuxt/ui/composables'
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { branding } from '../branding'
+import Badge from '../components/ui/Badge.vue'
+import Button from '../components/ui/Button.vue'
+import Progress from '../components/ui/Progress.vue'
 import { injectDesignWorker } from '../composables/useDesignWorker'
+import { useToast } from '../composables/useToast'
 import { designs } from '../designs/manifest'
+import { prefetchGenerator } from '../lib/prefetch'
 
 // The gallery landing. The worker (created at the app root) is already booting
 // the CAD engine while this renders, so opening a design feels instant — a
@@ -17,8 +21,12 @@ const { status, bootProgress } = worker
 const cards = computed(() => designs.filter(d => !d.blank))
 
 const gitHash = __GIT_HASH__
-const gitHashShort = gitHash === 'dev' ? 'dev' : gitHash.slice(0, 7)
-const commitUrl = gitHash === 'dev' ? branding.repoUrl : `${branding.repoUrl}/commit/${gitHash}`
+const gitHashShort = gitHash === 'dev'
+  ? 'dev'
+  : gitHash.slice(0, 7)
+const commitUrl = gitHash === 'dev'
+  ? branding.repoUrl
+  : `${branding.repoUrl}/commit/${gitHash}`
 
 // Warm-up toast: mounted while the engine boots, auto-dismissed once it's ready.
 // The worker broadcasts boot progress the moment it's constructed (at app root),
@@ -65,7 +73,7 @@ onUnmounted(dismissWarmup)
   <div class="h-full overflow-y-auto bg-neutral-50">
     <!-- Boot progress: a thin bar pinned to the top of the viewport (in addition
          to the toast). Fixed so its appearance/removal never reflows the grid. -->
-    <UProgress
+    <Progress
       v-if="status === 'booting'"
       :model-value="Math.round(bootProgress * 100)"
       size="sm"
@@ -82,7 +90,7 @@ onUnmounted(dismissWarmup)
           </p>
         </div>
         <div class="flex shrink-0 items-center gap-1">
-          <UButton
+          <Button
             v-for="link in branding.links"
             :key="link.label"
             size="xs"
@@ -103,6 +111,8 @@ onUnmounted(dismissWarmup)
           :key="d.slug"
           :to="{ name: 'generator', params: { slug: d.slug } }"
           class="group focus:outline-none"
+          @pointerenter="prefetchGenerator(d.slug)"
+          @focus="prefetchGenerator(d.slug)"
         >
           <div
             class="flex h-full flex-col overflow-hidden rounded-xl border border-neutral-200
@@ -119,7 +129,7 @@ onUnmounted(dismissWarmup)
                 :alt="d.name"
                 class="h-full w-full object-cover"
               >
-              <UIcon v-else name="i-lucide-box" class="size-10" />
+              <span v-else class="i-lucide-box size-10" />
             </div>
 
             <div class="flex grow flex-col gap-1 p-4">
@@ -127,12 +137,12 @@ onUnmounted(dismissWarmup)
                 <h2 class="font-medium text-neutral-900">
                   {{ d.name }}
                 </h2>
-                <UBadge v-if="d.author" size="sm" variant="subtle" color="neutral">
+                <Badge v-if="d.author" size="sm" variant="subtle" color="neutral">
                   {{ d.author }}
-                </UBadge>
+                </Badge>
                 <!-- `__experimental__`: geometry/params may still move, and it hasn't
                      been print-verified. These cards also sort to the end (manifest.ts). -->
-                <UBadge
+                <Badge
                   v-if="d.experimental"
                   size="sm"
                   variant="subtle"
@@ -140,7 +150,7 @@ onUnmounted(dismissWarmup)
                   icon="i-lucide-flask-conical"
                 >
                   Experimental
-                </UBadge>
+                </Badge>
               </div>
               <p v-if="d.description" class="text-sm text-neutral-500">
                 {{ d.description }}
@@ -152,7 +162,7 @@ onUnmounted(dismissWarmup)
 
       <footer class="mt-10 flex items-center justify-between border-t border-neutral-200 pt-4 text-sm text-neutral-400">
         <span>Powered by <span class="font-medium text-neutral-500">{{ branding.engineName }}</span></span>
-        <UButton
+        <Button
           size="xs"
           variant="ghost"
           color="neutral"

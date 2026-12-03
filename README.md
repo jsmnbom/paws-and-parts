@@ -11,12 +11,14 @@ engine underneath it.
 | Concern            | Choice                                            |
 | ------------------ | ------------------------------------------------- |
 | App framework      | Vue 3 + Vite (plain, client-side only)            |
-| UI components      | Nuxt UI (standalone Vue mode) + Tailwind CSS      |
+| UI components      | reka-ui (headless) + the app's own primitives (`src/components/ui/`) |
+| Styling            | UnoCSS (presetWind4 + presetIcons: Lucide, Simple Icons) |
+| Code view          | Monaco, trimmed to the core editor + Python       |
 | Python runtime     | Pyodide **v314.0.7**, in a web worker               |
 | CAD kernel         | nanocct **8.0.2.1** (OpenCascade 8.0.2 with nanobind bindings, a trimmed WebAssembly build) |
 | CAD library        | build123d **0.13.1.dev481**, ported to nanocct (+ build123d-utils-jas **0.2.0**) |
 | Tessellation       | ocp-tessellate **3.7.0**                          |
-| 3D viewer          | three-cad-viewer **5.0.0** (bundles three **0.184.0**) |
+| 3D viewer          | three-cad-viewer **5.2.2** (bundles three **0.187.0**) |
 | Parameter modeling | pydantic                                          |
 
 The pinned versions above move together — see `src/python/wheels.py`.
@@ -42,6 +44,7 @@ pnpm fetch:wheels     # kernel + ported wheels into vendor/wheels/ (not on PyPI;
 pnpm gen:boot         # build public/boot/ from them; rerun after changing the pins or mocks
 pnpm dev              # Vite dev server (http://localhost:5173)
 pnpm typecheck        # vue-tsc
+pnpm exec eslint .    # lint (@antfu/eslint-config)
 pnpm build            # type-check + production build to dist/
 ```
 
@@ -62,7 +65,9 @@ uv run ruff format src/python   # ruff is formatting-only; type-checking is Pyla
   `Report` builder, and the field helpers. States the whole contract.
 - **`src/designs/<slug>/design.py`** — one design: a single `Design` subclass that
   is the source of truth for both the form and the geometry (`chain` is the
-  reference one). `src/designs/manifest.ts` bundles them for the gallery.
+  reference one). Their gallery metadata is scraped from the source at build time
+  (the `designIndex()` plugin in `vite.config.ts`); `src/designs/manifest.ts` lists
+  them for the gallery and loads a design's source only when it is opened.
 - **`src/python/wheels.py`**, **`mocks.py`** — what goes into the browser's
   site-packages: the pinned wheels, and stand-ins for packages build123d imports
   but the app doesn't ship. Build-time inputs only.
@@ -72,11 +77,21 @@ uv run ruff format src/python   # ruff is formatting-only; type-checking is Pyla
 - **`src/python/runtime.py`** — binds the seam (`load_design`), tessellates with
   ocp-tessellate and posts the result to the viewer over a host bridge, and exposes
   schema / build / export / hot-reload helpers.
-- **`src/worker/pyodide.worker.ts`** — boots Pyodide from those assets once, then
-  serves latest-wins build requests and STEP / 3MF exports.
-- **`src/composables/useDesignWorker.ts`** — worker lifecycle + reactive state.
-- **`src/components/`** — `BootProgress`, `BuildProgress`, `ParamForm` (generated
-  from the JSON schema), `Viewer` (three-cad-viewer wrapper), `PrintabilityPanel`.
+- **`src/worker/pyodide.worker.ts`** — boots Pyodide from those assets once (their
+  manifest is baked into the worker at build time), then serves latest-wins build
+  requests and STEP / 3MF exports.
+- **`src/boot.ts`** — the page's entry: starts the worker (a SharedWorker, shared by
+  every tab) before the app has downloaded, unless the connection looks metered,
+  then loads the app.
+- **`src/composables/useDesignWorker.ts`** — worker lifecycle + reactive state for
+  the engine and the selected design. `useParams` / `usePresets` hold the
+  generator's form state (URL and localStorage sync, presets).
+- **`src/components/`** — `AppContent` (the generator: form + viewer),
+  `BootProgress`, `BuildProgress`, `ParamForm` / `ParamField` (generated from the
+  JSON schema), `Viewer` (three-cad-viewer wrapper), `PrintabilityPanel`,
+  `PresetStrip`, `ExportFooter`, `SourcePanel` / `CodeEditor` (the read-only code
+  view); `ui/` holds the UI primitives (buttons, inputs, menus, toasts, the split
+  pane).
 
 First load downloads about 17 MB and boots in a second or two; a boot progress bar
 covers it. After that, each parameter change re-runs the design and re-tessellates
