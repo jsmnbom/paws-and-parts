@@ -264,18 +264,26 @@ Coupled invariants to keep in sync by hand:
 - `build123d-utils-jas` (the fast patch, `printing` fastener helpers) is pure
   Python; it imports scipy at load, which the mock block already stubs.
 - `typing-extensions`: build123d 0.13 needs ≥ 4.16 (`typing_extensions.sentinel`)
-  but every Pyodide 314.x ships 4.15 as a built-in (a pydantic dep), so the mock
-  block `micropip.uninstall`s the built-in and `_WHEEL_URLS` carries the PyPI
-  wheel. Drop that once Pyodide's own is new enough.
+  but every Pyodide 314.x ships 4.15 as a built-in (a pydantic dep), so
+  `install.py` deletes the built-in's files and `_WHEEL_URLS` carries the PyPI
+  wheel (`gen:wheels` does the same with `micropip.uninstall`). Drop that once Pyodide's own is new enough.
 - The Pyodide built-ins also bound pure-Python pins: `gen:wheels` fails when a
   wheel requires a newer built-in than this Pyodide has (orca123d 0.1.x needs
   numpy ≥ 2.4.6, which is why Pyodide is on 314.0.7, not 314.0.2).
 - `pyproject.toml` deps mirror the browser pins so native authoring/type-checking
   hits the same API surface. `.venv` is not what runs in the browser.
 - The `# === MOCKS ===` block in `install.py` stubs out browser-unusable/heavy
-  deps (IPython, ezdxf, scipy/sklearn/sympy, lib3mf, threejs-materials) that
+  deps (IPython, ezdxf, scipy/sklearn/sympy, lib3mf, threejs-materials, requests) that
   build123d imports at load but this app's code paths don't exercise (keep
-  `MOCKS` in `gen-pyodide-wheels.mjs` in step). `gen:wheels` reads this block to
+  `MOCKS` in `gen-pyodide-wheels.mjs` in step). The worker does **not** use micropip
+  (its import alone cost 0.3 s of boot): the block only declares the mocks
+  (`_mock(...)`), `install.py` writes their modules into site-packages and installs
+  each wheel with Pyodide's own `pyodide_js._api.install`; only `gen:wheels` hands
+  the same declarations to micropip, to resolve. The stub modules are
+  `lab_stubs.Stub`s (`src/python/lab_stubs.py`, written to the FS by the worker
+  before `install.py` — a `MagicMock` without `unittest.mock`'s import cost), and
+  `lab_stubs.lazy(...)` makes *installed* packages most designs never reach
+  (fontTools, svgelements) import on first use. `gen:wheels` reads this block to
   resolve requirements, so keep the markers intact.
 
 ## Linting / type-checking

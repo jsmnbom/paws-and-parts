@@ -20,6 +20,7 @@ import type {
   WorkerResponse,
 } from '../lib/protocol'
 import installSrc from '../python/install.py?raw'
+import labStubsSrc from '../python/lab_stubs.py?raw'
 import protoSrc from '../python/proto.py?raw'
 import runtimeSrc from '../python/runtime.py?raw'
 
@@ -69,28 +70,80 @@ function boot(stage: string, progress: number) {
   broadcast({ type: 'boot', stage, progress })
 }
 
+// --- Timing marks ---------------------------------------------------------- //
+//
+// Every boot stage, design reload and build phase is a User Timing measure
+// (`lab:<name>`), so a profile of this worker (Firefox Profiler's marker chart,
+// Chrome's Performance panel "Timings" track) shows which stage each sample
+// belongs to. Python is opaque to a JS profiler, so Python measures from its
+// side too, over `host_bridge.measure`: install.py splits "install wheels" into
+// the OCP wheel's fetch and install and the rest, and the slow imports inside
+// `import build123d` are timed by IMPORT_TIMING_ON below. Both nest under their
+// stage.
+
+function measure(name: string, start: number, end: number = performance.now(), summarize = false) {
+  performance.measure(`lab:${name}`, { start, end })
+  if (summarize)
+    bootSpans?.push(`${name} ${((end - start) / 1000).toFixed(2)}s`)
+}
+
+async function span<T>(name: string, fn: () => T | Promise<T>): Promise<T> {
+  const start = performance.now()
+  try {
+    return await fn()
+  }
+  finally {
+    measure(name, start, performance.now(), true)
+  }
+}
+
+// The boot stages' durations, for the one-line summary logged once ready; null
+// afterwards, so later spans (reloads, builds) aren't collected.
+let bootSpans: string[] | null = []
+
+// Wraps `builtins.__import__` for the duration of the boot imports: an absolute
+// import of a module not loaded yet that takes >= 20 ms becomes an
+// `lab:import <name>` measure (inclusive, so they nest). Already-imported and
+// relative imports go straight through.
+const IMPORT_TIMING_ON = `
+import builtins, sys, host_bridge
+from js import performance as _perf
+_import = builtins.__import__
+def _timed_import(name, globals=None, locals=None, fromlist=(), level=0):
+    if level or name in sys.modules:
+        return _import(name, globals, locals, fromlist, level)
+    t0 = _perf.now()
+    try:
+        return _import(name, globals, locals, fromlist, level)
+    finally:
+        t1 = _perf.now()
+        if t1 - t0 >= 20:
+            host_bridge.measure("import " + name, t0, t1)
+builtins.__import__ = _timed_import
+`
+const IMPORT_TIMING_OFF = 'builtins.__import__ = _import\ndel _timed_import, _import, _perf\n'
+
 async function initialize(): Promise<void> {
+  const bootStart = performance.now()
   boot('Loading Python runtime…', 0.05)
-  const mod = await import(/* @vite-ignore */ `${PYODIDE_INDEX_URL}pyodide.mjs`)
-  pyodide = await mod.loadPyodide({ indexURL: PYODIDE_INDEX_URL })
+  const mod = await span('fetch pyodide.mjs', () => import(/* @vite-ignore */ `${PYODIDE_INDEX_URL}pyodide.mjs`))
+  pyodide = await span('loadPyodide', () => mod.loadPyodide({ indexURL: PYODIDE_INDEX_URL }))
 
   pyodide.setStdout({ batched: (text: string) => broadcast({ type: 'log', stream: 'stdout', text }) })
   pyodide.setStderr({ batched: (text: string) => broadcast({ type: 'log', stream: 'stderr', text }) })
 
-  boot('Loading package manager…', 0.15)
-  // micropip drives the install; the rest are the built-in deps our pinned wheels need
-  // (install.py installs those wheels with deps=False, so their built-in dependencies
-  // must be loaded here). loadPackage resolves each one's transitive built-in deps from
+  boot('Loading Python packages…', 0.15)
+  // The built-in deps our pinned wheels need: install.py puts the wheels in itself,
+  // by URL with no resolver (and without micropip, whose import alone cost 0.3 s of
+  // boot), so their built-in dependencies must be loaded here. loadPackage resolves each one's transitive built-in deps from
   // Pyodide's own lock — no PyPI round-trips. Keep in sync with install.py's
   // REQUIREMENTS / _WHEEL_URLS (see gen-pyodide-wheels.mjs).
-  await pyodide.loadPackage([
-    'micropip',
+  await span('loadPackage (built-ins)', () => pyodide.loadPackage([
     'numpy',
-    'requests',
     'svgwrite',
     'typing-extensions',
     'pydantic',
-  ])
+  ]))
 
   // Bridge: Python (runtime.py's show()) calls builtins.send_data_to_js(payload,
   // "DATA") to hand the tessellated Shapes JSON straight to the main thread.
@@ -102,18 +155,23 @@ async function initialize(): Promise<void> {
       if (msgType === 'DATA' && currentBuildPort)
         post(currentBuildPort, { type: 'shapes', id: currentBuildId, data })
     },
+    measure,
   })
   await pyodide.runPythonAsync(
     'import builtins, host_bridge\nbuiltins.send_data_to_js = host_bridge.send_data_to_js\n',
   )
 
   boot('Installing CAD kernel (OCP.wasm)…', 0.25)
-  await pyodide.runPythonAsync(installSrc)
+  // install.py's stub modules import lab_stubs, and so does its lazy-import setup,
+  // so it must be a real importable module (home dir is on sys.path, as for proto).
+  pyodide.FS.writeFile('/home/pyodide/lab_stubs.py', new TextEncoder().encode(labStubsSrc))
+  await span('install wheels', () => pyodide.runPythonAsync(installSrc))
 
   // import build123d runs actual import logic for the build123d + OCP and is the
   // slowest part of the boot process
   boot('Loading build123d…', 0.5)
-  await pyodide.runPythonAsync('import build123d')
+  await pyodide.runPythonAsync(IMPORT_TIMING_ON)
+  await span('import build123d', () => pyodide.runPythonAsync('import build123d'))
 
   boot('Preparing viewer bridge…', 0.9)
   // A model module pulls its shared form/preview helpers in with `from proto
@@ -124,7 +182,12 @@ async function initialize(): Promise<void> {
   // must follow install. runtime.py boots *without* a design (ActiveDesign =
   // None); the main thread selects one by slug via `reload-design`.
   pyodide.FS.writeFile('/home/pyodide/proto.py', new TextEncoder().encode(protoSrc))
-  await pyodide.runPythonAsync(runtimeSrc)
+  await span('runtime.py', () => pyodide.runPythonAsync(runtimeSrc))
+  await pyodide.runPythonAsync(IMPORT_TIMING_OFF)
+
+  measure('boot', bootStart)
+  broadcast({ type: 'log', stream: 'stdout', text: `boot ${((performance.now() - bootStart) / 1000).toFixed(2)}s: ${bootSpans!.join(', ')}` })
+  bootSpans = null
 
   boot('Ready', 1.0)
   const readyMsg: WorkerResponse = { type: 'ready' }
@@ -180,6 +243,7 @@ async function runBuild(port: MessagePort, id: number, params: unknown): Promise
     }
     finally {
       times[phase] = performance.now() - t0
+      measure(`build ${phase.replace('Ms', '')}`, t0)
     }
   }
   const postTimes = () => post(port, { type: 'build-timing', id, ...times, ...cache, totalMs: performance.now() - start })
@@ -233,7 +297,7 @@ async function doReloadDesign(
   error?: string
 }> {
   pyodide.globals.set('_design_src', source)
-  const resultStr: string = await pyodide.runPythonAsync('reload_design(_design_src)')
+  const resultStr: string = await span('reload design', () => pyodide.runPythonAsync('reload_design(_design_src)'))
   return JSON.parse(resultStr)
 }
 

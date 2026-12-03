@@ -57,7 +57,7 @@ uv run ruff format src/python   # ruff is formatting-only; type-checking is Pyla
 - **`src/designs/<slug>/design.py`** — one design: a single `Design` subclass that
   is the source of truth for both the form and the geometry (`chain` is the
   reference one). `src/designs/manifest.ts` bundles them for the gallery.
-- **`src/python/install.py`** — one-time micropip install of the CAD stack in Pyodide.
+- **`src/python/install.py`** — one-time install of the CAD stack in Pyodide (pinned wheel URLs, no resolver).
 - **`src/python/runtime.py`** — binds the seam (`load_design`), routes ocp_vscode
   tessellation through a host bridge (no socket), and exposes schema / build /
   export / hot-reload helpers.

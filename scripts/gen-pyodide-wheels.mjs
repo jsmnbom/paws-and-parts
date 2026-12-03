@@ -49,10 +49,23 @@ const pyodide = await loadPyodide()
 pyodide.setStdout({ batched: () => {} })
 pyodide.setStderr({ batched: t => console.error('[py]', t) })
 // Same built-in roots the worker preloads, so resolution mirrors runtime exactly.
-await pyodide.loadPackage(['micropip', 'numpy', 'requests', 'svgwrite', 'typing-extensions', 'pydantic'])
+await pyodide.loadPackage(['micropip', 'numpy', 'svgwrite', 'typing-extensions', 'pydantic'])
 
 pyodide.globals.set('_reqs', pyodide.toPy(requirements))
-await pyodide.runPythonAsync(`import micropip\n${mockBlock}`)
+// The block only *declares* the mocks (`_mock` appends to `_MOCKS`; the worker writes
+// their modules to site-packages itself, without micropip). Here they go to
+// micropip, so the resolver sees those distributions as satisfied — and the built-in
+// typing-extensions (4.15) is uninstalled so it resolves the newer one from PyPI.
+await pyodide.runPythonAsync([
+  'import micropip',
+  '_MOCKS = []',
+  'def _mock(name, version, modules):',
+  '    _MOCKS.append((name, version, modules))',
+  mockBlock,
+  'for _name, _version, _modules in _MOCKS:',
+  '    micropip.add_mock_package(_name, _version, modules=_modules)',
+  'micropip.uninstall("typing-extensions")',
+].join('\n'))
 await pyodide.runPythonAsync('await micropip.install(list(_reqs), keep_going=True)')
 const lockJson = await pyodide.runPythonAsync('micropip.freeze()')
 
@@ -64,7 +77,7 @@ const wheelUrls = packages
 
 // Report the built-in roots the wheels depend on, so the worker's loadPackage list can
 // be kept in sync by hand (it must, since deps=False won't pull them).
-const MOCKS = new Set(['cadquery-ocp-novtk', 'ezdxf', 'ipython', 'lib3mf', 'scikit-learn', 'scipy', 'sympy', 'threejs-materials'])
+const MOCKS = new Set(['cadquery-ocp-novtk', 'ezdxf', 'ipython', 'lib3mf', 'requests', 'scikit-learn', 'scipy', 'sympy', 'threejs-materials'])
 const byName = Object.fromEntries(packages.map(p => [p.name.toLowerCase(), p]))
 const builtinRoots = new Set()
 for (const p of packages) {

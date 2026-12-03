@@ -1,6 +1,6 @@
-"""Pyodide-only: install the CAD stack via micropip.
+"""Pyodide-only: install the CAD stack.
 
-Runs once at worker boot, after ``micropip`` and the built-in deps are loaded (see
+Runs once at worker boot, after the built-in deps are loaded (see
 pyodide.worker.ts). Mocks out OS-level and scientific packages the CAD stack declares
 but that are unusable (or unnecessary) in the browser, then installs the WebAssembly
 OCP wheels plus build123d and ocp-tessellate — by **direct wheel URL with
@@ -18,7 +18,24 @@ format unchanged. Bump the Python set together, then regenerate ``_WHEEL_URLS``:
     node scripts/gen-pyodide-wheels.mjs
 """
 
-import micropip # type: ignore[reportMissingImports]
+from js import performance  # type: ignore[reportMissingImports]
+
+# Timestamps for the boot timing (emitted as measures further down, once the
+# wheels are in): what this file costs before any wheel is installed.
+_t_start = performance.now()
+
+
+# What the MOCKS block below declares: (distribution name, version, {module: source}).
+# The worker writes the modules straight into site-packages (further down), with no
+# package manager involved — importing micropip alone cost 0.3 s of boot.
+# gen-pyodide-wheels.mjs execs the block and feeds the same list to
+# ``micropip.add_mock_package``, where name and version satisfy the resolver.
+_MOCKS: list[tuple[str, str, dict[str, str]]] = []
+
+
+def _mock(name: str, version: str, modules: dict[str, str]) -> None:
+  _MOCKS.append((name, version, modules))
+
 
 # Source-of-truth pins. After editing, run: node scripts/gen-pyodide-wheels.mjs
 REQUIREMENTS = [
@@ -36,13 +53,14 @@ REQUIREMENTS = [
 # build123d imports these at package load but only touches them on code paths the
 # chain generator mostly never hits: IPython for Jupyter-repr helpers, ezdxf for
 # DXF import/export (we only build, tessellate, and export STEP/STL/SVG). Each
-# stubbed module returns a MagicMock for any attribute (PEP 562 module
+# stubbed module returns a ``lab_stubs.Stub`` for any attribute (PEP 562 module
 # __getattr__), so the load-time imports — and even class-body accesses like
 # ``ezdxf.units.MM`` or the ``version=ezdxf.DXF2013`` default — resolve without
 # pulling the real wheels and their heavy dependency trees (pygments,
-# prompt_toolkit, etc.).
-_MAGIC = "from unittest.mock import MagicMock\ndef __getattr__(name):\n    return MagicMock()\n"
-micropip.add_mock_package(
+# prompt_toolkit, etc.). ``Stub`` does what a MagicMock did here, without
+# importing ``unittest.mock`` (and argparse, difflib, pprint… behind it) at boot.
+_MAGIC = "from lab_stubs import stub_module\n__getattr__ = stub_module(__name__)\n"
+_mock(
   "ipython",
   "8.37.0",
   modules=dict.fromkeys(
@@ -52,13 +70,13 @@ micropip.add_mock_package(
 # ``ezdxf.colors`` is the one submodule we do exercise: build123d's ExportSVG
 # (used for the shape-preview SVGs, see design.py) colour path does
 # ``match color: ... case RGB() as rgb:``, and a class pattern requires ``RGB`` to
-# be a real class — a MagicMock raises "called match pattern must be a class". So
+# be a real class — a stub raises "called match pattern must be a class". So
 # give this submodule the real ``RGB``/``aci2rgb`` (a tiny, dependency-free part of
-# ezdxf) while everything else stays a MagicMock. ``aci2rgb`` is only reached for
+# ezdxf) while everything else stays a stub. ``aci2rgb`` is only reached for
 # non-default colours, which this app never uses; the black default hits the
 # ColorIndex branch instead.
 _EZDXF_COLORS = (
-  "from unittest.mock import MagicMock\n"
+  "from lab_stubs import stub_module\n"
   "from typing import NamedTuple\n"
   "class RGB(NamedTuple):\n"
   "    r: int = 0\n"
@@ -68,10 +86,9 @@ _EZDXF_COLORS = (
   "        return (self.r / 255, self.g / 255, self.b / 255)\n"
   "def aci2rgb(index):\n"
   "    return RGB(0, 0, 0)\n"
-  "def __getattr__(name):\n"
-  "    return MagicMock()\n"
+  "__getattr__ = stub_module(__name__)\n"
 )
-micropip.add_mock_package(
+_mock(
   "ezdxf",
   "1.4.2",
   modules={
@@ -91,70 +108,66 @@ micropip.add_mock_package(
 # the largest wheels Pyodide would fetch, so skipping them is the single biggest
 # win for worker boot time. Empty mocks are not enough: the load-time
 # ``from scipy... import ...`` lines must resolve, so each stubbed module exposes
-# exactly the symbols imported at boot. Every stub raises if actually called, so
-# an unexpected code path fails loudly instead of returning wrong geometry.
-_STUB = "def _stub(*args, **kwargs):\n    raise NotImplementedError('mocked out for WASM boot')\n"
-micropip.add_mock_package(
+# exactly the symbols imported at boot. Each is a ``lab_stubs.Stub``, which raises
+# ``StubbedError`` naming itself if actually called, so an unexpected code path
+# fails loudly instead of returning wrong geometry.
+def _stubs(*names):
+  return "from lab_stubs import Stub\n" + "".join(
+    f"{n} = Stub(__name__ + '.{n}')\n" for n in names
+  )
+
+
+_mock(
   "scipy",
   "1.18.0",
   modules={
     "scipy": "",
-    "scipy.integrate": _STUB + "quad = _stub\n",
-    "scipy.optimize": _STUB
-    + "minimize = minimize_scalar = _stub\nclass OptimizeResult(dict): pass\n",
-    "scipy.spatial": _STUB + "ConvexHull = Voronoi = _stub\n",
+    "scipy.integrate": _stubs("quad"),
+    "scipy.optimize": _stubs("minimize", "minimize_scalar")
+    + "class OptimizeResult(dict): pass\n",
+    "scipy.spatial": _stubs("ConvexHull", "Voronoi"),
   },
 )
-micropip.add_mock_package(
+_mock(
   "scikit-learn",
   "1.9.0",
-  modules={"sklearn": "", "sklearn.cluster": _STUB + "DBSCAN = _stub\n"},
+  modules={"sklearn": "", "sklearn.cluster": _stubs("DBSCAN")},
 )
-micropip.add_mock_package("sympy", "1.14.0", modules={"sympy": ""})
+_mock("sympy", "1.14.0", modules={"sympy": ""})
 
 # --- Satisfy build123d's dependency resolution without letting micropip create dummy
 # modules that would shadow the real ones the -OCP.wasm wheels provide.
-micropip.add_mock_package("cadquery-ocp-novtk", "8.0.1.1.0", modules={})
+_mock("cadquery-ocp-novtk", "8.0.1.1.0", modules={})
 
 # --- Mock lib3mf: build123d only uses it for 3MF/STL meshing (b3d.Mesher), a code
 # path this app never exercises — STEP export is build123d's own, and 3MF export
 # goes through orca123d, which tessellates via OCP's BRep_Tool and writes the zip
 # itself (no lib3mf). But build123d/mesher.py does ``from lib3mf import Lib3MF`` at
 # package load, so the module must exist for ``import build123d`` to succeed. A
-# MagicMock stub keeps that import working while dropping the heavy real
+# stub keeps that import working while dropping the heavy real
 # ``lib3mf-OCP.wasm`` wheel; any accidental use of Mesher would fail loudly
 # instead of returning geometry.
-micropip.add_mock_package("lib3mf", "2.4.1", modules={"lib3mf": _MAGIC})
+_mock("lib3mf", "2.4.1", modules={"lib3mf": _MAGIC})
 
 # --- Mock threejs-materials: build123d 0.13 imports it at package load
 # (exporters3d.py, for PBR materials in glTF export) and bd_materials (a real,
 # pure-Python dependency) reaches it lazily when a shape's ``material.pbr`` look is
 # resolved. This app assigns no materials and never exports glTF, so neither path
 # runs — but the real wheel would pull in Pillow, pygltflib (and its
-# dataclasses-json/marshmallow tree) and platformdirs at boot. A MagicMock module
+# dataclasses-json/marshmallow tree) and platformdirs at boot. A stub module
 # keeps the load-time ``from threejs_materials import ...`` working.
-micropip.add_mock_package(
+_mock(
   "threejs-materials", "1.2.5", modules={"threejs_materials": _MAGIC}
 )
 
-# --- Replace Pyodide's built-in typing-extensions (4.15.0, loaded as a pydantic dep
-# by the worker's loadPackage) with the PyPI wheel in _WHEEL_URLS: build123d 0.13
-# requires >=4.16 and imports ``typing_extensions.sentinel``, which 4.15 lacks. No
-# Pyodide 314.x ships a newer one. Uninstalling first lets the resolver in
-# gen-pyodide-wheels.mjs pick 4.16 from PyPI, and gives the worker's deps=False
-# install a clean slot instead of 4.16 files under a stale 4.15 dist-info. Nothing
-# has imported typing_extensions yet at this point. The filter drops micropip's
-# harmless "file listed in metadata does not exist" warnings for the built-in.
-import logging
+# --- Mock requests: build123d/exporters3d.py does ``import requests`` at package
+# load, for one function that uploads a STEP file to a URL, which this app never
+# calls (threejs-materials, the other user, is mocked above). The real package and
+# its urllib3/idna/certifi/charset-normalizer tree cost ~1.5 s of boot to import,
+# so the worker no longer loads the Pyodide built-in and an empty module stands in:
+# the load-time import resolves, and any accidental use fails loudly.
+_mock("requests", "2.34.2", modules={"requests": ""})
 
-
-def _quiet(record):
-  return False
-
-
-logging.getLogger("micropip").addFilter(_quiet)
-micropip.uninstall("typing-extensions")
-logging.getLogger("micropip").removeFilter(_quiet)
 # === MOCKS END ===
 
 # --- Install the WebAssembly OCP wheels plus build123d and ocp-tessellate ---
@@ -189,4 +202,90 @@ _WHEEL_URLS = [
   # === END GENERATED WHEEL URLS ===
 ]
 
-await micropip.install(_WHEEL_URLS, deps=False, keep_going=True)  # type: ignore[no-untyped-call]
+# --- Put the mocks and the wheels in place ---
+import asyncio
+import importlib
+import shutil
+import sysconfig
+from pathlib import Path
+
+import host_bridge  # type: ignore[reportMissingImports]
+from pyodide.ffi import to_js  # type: ignore[reportMissingImports]
+from pyodide.http import pyfetch  # type: ignore[reportMissingImports]
+
+# Pyodide's own "unpack this wheel and load its shared libraries" — what
+# ``loadPackage`` and micropip both call. Private, but micropip depends on it too.
+from pyodide_js._api import install as _install_buffer  # type: ignore[reportMissingImports]
+
+_SITE = Path(sysconfig.get_path("purelib"))
+
+# A mocked module that has submodules becomes a package (``scipy/__init__.py``),
+# any other a plain file (``scipy/spatial.py``) — the layout micropip's mocks had.
+for _, _, _modules in _MOCKS:
+  for _name, _source in _modules.items():
+    _parts = _name.split(".")
+    if any(_other.startswith(_name + ".") for _other in _modules):
+      _file = _SITE.joinpath(*_parts, "__init__.py")
+    else:
+      _file = _SITE.joinpath(*_parts[:-1], _parts[-1] + ".py")
+    _file.parent.mkdir(parents=True, exist_ok=True)
+    _file.write_text(_source)
+
+# Pyodide's built-in typing-extensions (4.15.0, loaded as a pydantic dep by the
+# worker's loadPackage) makes way for the PyPI wheel in _WHEEL_URLS: build123d 0.13
+# requires >=4.16 and imports ``typing_extensions.sentinel``, which 4.15 lacks, and
+# no Pyodide 314.x ships a newer one. Removing its files first gives the wheel a
+# clean slot instead of 4.16 code under a stale 4.15 dist-info. Nothing has
+# imported typing_extensions yet at this point.
+for _stale in [_SITE / "typing_extensions.py", *_SITE.glob("typing_extensions-*.dist-info")]:
+  if _stale.is_dir():
+    shutil.rmtree(_stale)
+  else:
+    _stale.unlink(missing_ok=True)
+
+host_bridge.measure("write mocks", _t_start, performance.now(), True)
+
+
+async def _fetch(url: str) -> bytes:
+  response = await pyfetch(url)
+  response.raise_for_status()
+  return await response.bytes()
+
+
+async def _install(url: str, data: bytes) -> None:
+  await _install_buffer(to_js(data), url.rsplit("/", 1)[-1], str(_SITE))
+
+
+# The OCP wheel goes in on its own, and its fetch is timed apart from its install,
+# so the boot timing (pyodide.worker.ts's `lab:` measures and its summary line)
+# shows what the kernel costs apart from the pure-Python wheels, and download apart
+# from unpacking + compiling its one large .so (shared libraries in a wheel are
+# dlopened as it is installed).
+_OCP_URLS = [u for u in _WHEEL_URLS if "/cadquery_ocp_novtk_ocp_wasm-" in u]
+_OTHER_URLS = [u for u in _WHEEL_URLS if u not in _OCP_URLS]
+
+_t0 = performance.now()
+for _url, _data in zip(_OTHER_URLS, await asyncio.gather(*map(_fetch, _OTHER_URLS))):
+  await _install(_url, _data)
+host_bridge.measure("install other wheels", _t0, performance.now(), True)
+
+for _url in _OCP_URLS:
+  _t0 = performance.now()
+  _data = await _fetch(_url)
+  host_bridge.measure("fetch OCP wheel", _t0, performance.now(), True)
+
+  _t0 = performance.now()
+  await _install(_url, _data)
+  host_bridge.measure("install OCP wheel", _t0, performance.now(), True)
+del _data
+
+importlib.invalidate_caches()
+
+# --- Import-on-first-use for installed packages most designs never reach ---
+# build123d/text.py imports fontTools and ocpsvg imports svgelements at package
+# load, but they only run for text and SVG import. ``lab_stubs.lazy`` hands those
+# imports placeholders and loads the real package the first time one is used.
+# (svgpathtools stays eager: ExportSVG, which draws the shape previews, needs it.)
+import lab_stubs  # type: ignore[reportMissingImports]
+
+lab_stubs.lazy("fontTools", "svgelements")
