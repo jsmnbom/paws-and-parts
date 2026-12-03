@@ -65,7 +65,11 @@ function tick() {
   if (!stage)
     return
   const [from, to] = STAGE_SPAN[stage]
-  const tau = stage === 'building' ? GEOMETRY_TAU_MS : stage === 'tessellating' ? TESSELLATE_TAU_MS : null
+  const tau = stage === 'building'
+    ? GEOMETRY_TAU_MS
+    : stage === 'tessellating'
+      ? TESSELLATE_TAU_MS
+      : null
   const eased = tau !== null
     ? from + (to - from) * (1 - Math.exp(-(performance.now() - stageStart) / tau))
     : to

@@ -42,7 +42,9 @@ export function exportFilename(params: Params, schema: JsonSchema, base: string)
   const parts = Object.entries(changed).map(
     ([key, value]) => `${key}-${value.replace(/[^a-z0-9.]+/gi, '_')}`,
   )
-  return parts.length ? `${base}_${parts.join('_')}` : base
+  return parts.length
+    ? `${base}_${parts.join('_')}`
+    : base
 }
 
 /**
@@ -57,7 +59,9 @@ export function decodeParams(query: RouteQuery, schema: JsonSchema): Params {
     const raw = query[name]
     if (raw === undefined || raw === null)
       continue
-    const value = Array.isArray(raw) ? raw[0] : raw
+    const value = Array.isArray(raw)
+      ? raw[0]
+      : raw
     if (value === null)
       continue
     if (isNumeric(prop.type)) {

@@ -43,7 +43,9 @@ if (workerVersion && workerVersion !== pyodideVersion) {
 const reqMatch = /REQUIREMENTS\s*=\s*\[([\s\S]*?)\]/.exec(py)
 if (!reqMatch)
   throw new Error('Could not find REQUIREMENTS = [...] in wheels.py')
-const requirements = [...reqMatch[1].matchAll(/"([^"]+)"/g)].map(m => m[1])
+const requirements = [
+  ...reqMatch[1].matchAll(/"([^"]+)"/g),
+].map(m => m[1])
 
 const mockMatch = /# === MOCKS START[^\n]*\n([\s\S]*?)\n# === MOCKS END ===/.exec(readFileSync(MOCKS_PY, 'utf8'))
 if (!mockMatch)
@@ -52,10 +54,19 @@ const mockBlock = mockMatch[1]
 
 console.error(`[gen] pyodide ${pyodideVersion}; resolving ${requirements.length} requirements…`)
 const pyodide = await loadPyodide()
-pyodide.setStdout({ batched: () => {} })
-pyodide.setStderr({ batched: t => console.error('[py]', t) })
+pyodide.setStdout({
+  batched: () => {},
+})
+pyodide.setStderr({
+  batched: t => console.error('[py]', t),
+})
 // Same built-in roots gen-boot-assets.mjs bakes in (BUILTINS), so resolution mirrors the browser.
-await pyodide.loadPackage(['micropip', 'numpy', 'typing-extensions', 'pydantic'])
+await pyodide.loadPackage([
+  'micropip',
+  'numpy',
+  'typing-extensions',
+  'pydantic',
+])
 
 pyodide.globals.set('_reqs', pyodide.toPy(requirements))
 // The block only *declares* the mocks (`_mock` appends to `_MOCKS`; gen-boot-assets.mjs writes
@@ -83,8 +94,22 @@ const wheelUrls = packages
 
 // Report the built-in roots the wheels depend on, so gen-boot-assets.mjs's BUILTINS can
 // be kept in sync by hand (it must, since nothing resolves dependencies there).
-const MOCKS = new Set(['cadquery-ocp-novtk', 'ezdxf', 'ipython', 'lib3mf', 'requests', 'scikit-learn', 'scipy', 'svgwrite', 'sympy', 'threejs-materials'])
-const byName = Object.fromEntries(packages.map(p => [p.name.toLowerCase(), p]))
+const MOCKS = new Set([
+  'cadquery-ocp-novtk',
+  'ezdxf',
+  'ipython',
+  'lib3mf',
+  'requests',
+  'scikit-learn',
+  'scipy',
+  'svgwrite',
+  'sympy',
+  'threejs-materials',
+])
+const byName = Object.fromEntries(packages.map(p => [
+  p.name.toLowerCase(),
+  p,
+]))
 const builtinRoots = new Set()
 for (const p of packages) {
   if (!String(p.file_name).startsWith('http'))

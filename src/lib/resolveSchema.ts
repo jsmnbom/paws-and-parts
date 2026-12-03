@@ -22,8 +22,13 @@ export function resolveSchema(raw: unknown): JsonSchema {
   const properties: Record<string, JsonSchemaProperty> = {}
   for (const [name, rawProp] of Object.entries(schema.properties)) {
     const { $ref, ...siblings } = rawProp as JsonSchemaProperty & { $ref?: string }
-    const target = $ref ? derefProperty(schema, $ref) : {}
-    properties[name] = { ...target, ...siblings }
+    const target = $ref
+      ? derefProperty(schema, $ref)
+      : {}
+    properties[name] = {
+      ...target,
+      ...siblings,
+    }
   }
 
   const { $defs: _defs, ...rest } = schema as JsonSchema & { $defs?: unknown }
