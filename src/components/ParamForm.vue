@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import type { Field, UiSize } from '../lib/formFields'
 import type { FieldError, JsonSchema, JsonSchemaProperty, ParamValue } from '../lib/protocol'
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from 'reka-ui'
 import { computed, nextTick, ref } from 'vue'
 import ParamField from './ParamField.vue'
+import Alert from './ui/Alert.vue'
+import Button from './ui/Button.vue'
 
 const props = defineProps<{
   schema: JsonSchema
@@ -17,8 +20,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{ 'update:modelValue': [Record<string, ParamValue>] }>()
 
-// The schema's `size` hint carries Nuxt UI's size tokens directly; unset falls
-// back to the default.
+// The schema's `size` hint carries the UiSize tokens directly; unset falls back
+// to the default.
 const DEFAULT_SIZE: UiSize = 'sm'
 function resolveSize(size?: string): UiSize {
   return (size as UiSize) ?? DEFAULT_SIZE
@@ -36,13 +39,36 @@ function resolveField(name: string, p: JsonSchemaProperty): Field {
   const size = resolveSize(p.size)
   const widget = p.widget ?? (p.options ? 'select' : 'slider')
   if (widget === 'toggle' || p.type === 'boolean') {
-    return { kind: 'toggle', name, label, description, default: def, size }
+    return {
+      kind: 'toggle',
+      name,
+      label,
+      description,
+      default: def,
+      size,
+    }
   }
   if (widget === 'cards' && p.options) {
-    return { kind: 'cards', name, label, description, default: def, size, options: p.options }
+    return {
+      kind: 'cards',
+      name,
+      label,
+      description,
+      default: def,
+      size,
+      options: p.options,
+    }
   }
   if (widget !== 'slider' && p.options) {
-    return { kind: 'select', name, label, description, default: def, size, options: p.options }
+    return {
+      kind: 'select',
+      name,
+      label,
+      description,
+      default: def,
+      size,
+      options: p.options,
+    }
   }
   const isInt = p.type === 'integer'
   const hardMin = p.minimum ?? p.exclusiveMinimum
@@ -83,7 +109,9 @@ function resolveField(name: string, p: JsonSchemaProperty): Field {
 // by membership; a scalar by equality.
 // Reading modelValue here makes the computed re-evaluate as values change.
 function matchesShowIf(actual: unknown, expected: unknown): boolean {
-  return Array.isArray(expected) ? expected.includes(actual) : actual === expected
+  return Array.isArray(expected)
+    ? expected.includes(actual)
+    : actual === expected
 }
 function isVisible(p: JsonSchemaProperty): boolean {
   if (!p.show_if)
@@ -151,10 +179,9 @@ async function revealErrors() {
 defineExpose({ revealErrors })
 
 function setValue(name: string, value: ParamValue) {
-  // UInputNumber re-emits update:model-value on blur, so clicking away from a
-  // field (e.g. into the viewer to orbit) fires this with an unchanged value.
-  // Bail on no-ops so we don't push an identical params object and trigger a
-  // pointless rebuild — which would re-render the scene and reset the camera.
+  // Bail on no-ops (re-picking the current value) so we don't push an identical
+  // params object and trigger a pointless rebuild, which would re-render the
+  // scene and reset the camera.
   if (props.modelValue[name] === value)
     return
   emit('update:modelValue', { ...props.modelValue, [name]: value })
@@ -165,7 +192,7 @@ function setValue(name: string, value: ParamValue) {
   <div ref="root" class="flex flex-col gap-5">
     <!-- A build error that belongs to no one field (a geometry failure, a
          cross-field rule) leads the form, where it can't be scrolled past. -->
-    <UAlert
+    <Alert
       v-if="formErrors.length"
       ref="formErrorsRef"
       color="error"
@@ -179,7 +206,7 @@ function setValue(name: string, value: ParamValue) {
       <!-- Everything from here down is what the selected preset set. -->
       <div
         v-if="f.name === groupStart"
-        class="flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400"
+        class="label-caps flex items-center gap-2 text-neutral-400"
       >
         <span>{{ presetGroupLabel }}</span>
         <span class="h-px grow bg-neutral-200" />
@@ -194,20 +221,22 @@ function setValue(name: string, value: ParamValue) {
     </template>
 
     <!-- Fit and finish: reachable, but out of the way until asked for. -->
-    <UCollapsible
+    <CollapsibleRoot
       v-if="advancedFields.length"
       :open="advancedIsOpen"
       @update:open="advancedOpen = $event"
     >
-      <UButton
-        color="neutral"
-        variant="ghost"
-        size="sm"
-        class="w-full justify-between px-0 hover:bg-transparent"
-        label="Advanced"
-        :trailing-icon="advancedIsOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-      />
-      <template #content>
+      <CollapsibleTrigger as-child>
+        <Button
+          color="neutral"
+          variant="ghost"
+          size="sm"
+          class="w-full justify-between px-0 hover:bg-transparent"
+          label="Advanced"
+          :trailing-icon="advancedIsOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent class="collapsible-content">
         <div class="flex flex-col gap-5 pt-3">
           <ParamField
             v-for="f in advancedFields"
@@ -218,7 +247,7 @@ function setValue(name: string, value: ParamValue) {
             @update:model-value="(v: ParamValue) => setValue(f.name, v)"
           />
         </div>
-      </template>
-    </UCollapsible>
+      </CollapsibleContent>
+    </CollapsibleRoot>
   </div>
 </template>

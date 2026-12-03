@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import type { Field, SliderField } from '../lib/formFields'
+import type { Field } from '../lib/formFields'
 import type { ParamValue } from '../lib/protocol'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, ref } from 'vue'
 import ShapePreview from './ShapePreview.vue'
 import ShapeSelect from './ShapeSelect.vue'
+import Button from './ui/Button.vue'
+import FormField from './ui/FormField.vue'
+import NumberInput from './ui/NumberInput.vue'
+import Popover from './ui/Popover.vue'
+import Slider from './ui/Slider.vue'
+import Switch from './ui/Switch.vue'
 
 // One resolved parameter control. Rendering only: the field has already been
 // resolved from the schema by ParamForm, which also owns the model. Split out so
@@ -22,7 +28,7 @@ const emit = defineEmits<{ 'update:modelValue': [ParamValue] }>()
 // icon opens its popover on hover, the way a tooltip would — and on click/Enter
 // too, so it stays keyboard-reachable. Anywhere else (touch, the stacked layout)
 // hover means nothing, so it's a plain click/tap popover. Reka picks the popover
-// flavour once at setup, hence the `key` on the mode below.
+// flavour once at setup (Popover's `mode`), hence the `key` on the mode below.
 const hoverHelp = useMediaQuery('(min-width: 1024px) and (hover: hover)')
 const helpOpen = ref(false)
 function toggleHelp() {
@@ -39,52 +45,10 @@ const selectValue = computed(() => props.modelValue as number | string)
 const changed = computed(() =>
   props.field.default !== undefined && props.modelValue !== props.field.default,
 )
-
-// Intl.NumberFormat's `style: 'unit'` only accepts CLDR-sanctioned unit
-// identifiers ("millimeter", "degree", …) and throws a RangeError on anything
-// else ("mm", "°", "links"). Designs write the everyday symbol, so map the common
-// ones onto their CLDR name first…
-const UNIT_ALIASES: Record<string, string> = {
-  'mm': 'millimeter',
-  'cm': 'centimeter',
-  'm': 'meter',
-  'g': 'gram',
-  'deg': 'degree',
-  '°': 'degree',
-}
-function resolveUnit(unit: string): string {
-  return UNIT_ALIASES[unit] ?? unit
-}
-
-// …and for anything still outside the list ("links", "layers"), fall back to
-// plain decimal formatting, so an unsupported unit degrades to a bare number
-// instead of crashing the form.
-function isSupportedUnit(unit: string): boolean {
-  try {
-    // eslint-disable-next-line no-new
-    new Intl.NumberFormat(undefined, { style: 'unit', unit })
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-function numberFormatOptions(f: SliderField) {
-  const unit = f.unit ? resolveUnit(f.unit) : undefined
-  if (unit && isSupportedUnit(unit)) {
-    return {
-      style: 'unit',
-      unit,
-      unitDisplay: 'narrow',
-    }
-  }
-  return { style: 'decimal' }
-}
 </script>
 
 <template>
-  <UFormField
+  <FormField
     :label="field.label"
     :error="error"
     :size="field.size"
@@ -95,7 +59,7 @@ function numberFormatOptions(f: SliderField) {
     <template #label>
       <span class="inline-flex items-center gap-1">
         {{ field.label }}
-        <UPopover
+        <Popover
           v-if="field.description"
           :key="hoverHelp ? 'hover' : 'click'"
           v-model:open="helpOpen"
@@ -111,15 +75,15 @@ function numberFormatOptions(f: SliderField) {
             :aria-label="`About ${field.label}`"
             @click="toggleHelp"
           >
-            <UIcon name="i-lucide-info" class="size-3.5 shrink-0" />
+            <span class="i-lucide-info size-3.5 shrink-0" aria-hidden="true" />
           </button>
           <template #content>
-            <p class="max-w-xs whitespace-pre-line px-2.5 py-1.5 text-xs text-highlighted select-text">
+            <p class="max-w-xs whitespace-pre-line px-2.5 py-1.5 text-xs text-neutral-900 select-text">
               {{ field.description }}
             </p>
           </template>
-        </UPopover>
-        <UButton
+        </Popover>
+        <Button
           v-if="changed"
           size="xs"
           variant="ghost"
@@ -156,7 +120,7 @@ function numberFormatOptions(f: SliderField) {
     </div>
 
     <!-- An on/off switch (widget: "toggle"). -->
-    <USwitch
+    <Switch
       v-else-if="field.kind === 'toggle'"
       :model-value="modelValue === true"
       :size="field.size"
@@ -172,25 +136,25 @@ function numberFormatOptions(f: SliderField) {
     />
 
     <div v-else class="flex items-center gap-3">
-      <USlider
+      <Slider
         class="grow"
         :size="field.size"
         :model-value="(modelValue as number)"
         :min="field.sliderMin"
         :max="field.sliderMax"
         :step="field.step"
-        @update:model-value="(v: number | number[]) => emit('update:modelValue', Array.isArray(v) ? v[0] : v)"
+        @update:model-value="(v: number) => emit('update:modelValue', v)"
       />
-      <UInputNumber
+      <NumberInput
         class="w-28 shrink-0 max-sm:w-20"
         :size="field.size"
         :model-value="(modelValue as number)"
         :min="field.inputMin"
         :max="field.inputMax"
         :step="field.step"
-        :format-options="numberFormatOptions(field)"
+        :unit="field.unit"
         @update:model-value="(v: number) => emit('update:modelValue', v)"
       />
     </div>
-  </UFormField>
+  </FormField>
 </template>

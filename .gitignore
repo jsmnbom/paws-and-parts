@@ -13,11 +13,6 @@ __pycache__/
 .idea/
 .vscode/
 
-# Nuxt UI / auto-import generated types
-components.d.ts
-auto-imports.d.ts
-.nuxt-ui/
-
 # Tool caches
 .ruff_cache/
 

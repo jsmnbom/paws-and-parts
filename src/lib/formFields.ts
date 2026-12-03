@@ -9,7 +9,7 @@ import type { ParamValue, ShapeOption } from './protocol'
 // field helpers). A new parameter type is a new member here, a branch in
 // ParamForm's resolver, and a branch in ParamField's template.
 
-/** Nuxt UI's size scale, shared by a field's form field and its controls. */
+/** The size scale, shared by a field's form field and its controls (`ui/*`). */
 export type UiSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 
 export interface SliderField {

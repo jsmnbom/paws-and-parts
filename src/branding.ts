@@ -29,6 +29,8 @@ export const branding: Branding = {
   galleryName: 'Paws & Parts',
   tagline: 'A model gallery running on build123d-lab',
   repoUrl,
-  links: [{ label: 'GitHub', icon: 'i-lucide-github', to: repoUrl }],
+  links: [
+    { label: 'GitHub', icon: 'i-lucide-github', to: repoUrl },
+  ],
   defaultDesign: 'chain',
 }

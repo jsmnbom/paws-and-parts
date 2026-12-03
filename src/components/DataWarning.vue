@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { branding } from '../branding'
+import Button from './ui/Button.vue'
 
 // Shown instead of the boot screen when the connection looks metered (see
 // useDataConsent). Nothing has been downloaded at this point — the worker is still
@@ -16,7 +17,7 @@ defineEmits<{ accept: [], decline: [] }>()
       </h1>
 
       <div class="flex flex-col items-center text-center">
-        <UIcon name="i-lucide-cloud-download" class="size-8 text-neutral-400" />
+        <span class="i-lucide-cloud-download size-8 text-neutral-400" />
         <h2 class="mt-3 text-base font-semibold text-neutral-800">
           This needs a ~17 MB download
         </h2>
@@ -30,7 +31,7 @@ defineEmits<{ accept: [], decline: [] }>()
         </p>
 
         <div class="mt-6 flex w-full flex-col gap-2">
-          <UButton
+          <Button
             color="primary"
             variant="solid"
             icon="i-lucide-download"
@@ -38,7 +39,7 @@ defineEmits<{ accept: [], decline: [] }>()
             label="Download and continue"
             @click="$emit('accept')"
           />
-          <UButton
+          <Button
             color="neutral"
             variant="ghost"
             class="justify-center"

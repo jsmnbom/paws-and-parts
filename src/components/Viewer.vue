@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type { ChangeNotification, Shapes } from 'three-cad-viewer'
+import type { CaptureViewResult, ChangeNotification, Shapes } from 'three-cad-viewer'
 import type { BuildStage } from '../lib/protocol'
 import { Display, Viewer as TCVViewer } from 'three-cad-viewer'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import BuildProgress from './BuildProgress.vue'
+import Button from './ui/Button.vue'
 // The published bundle carries no CSS import of its own — the stylesheet ships
 // as a separate export — so pull it in here to style the viewer chrome.
 import 'three-cad-viewer/css'
@@ -116,7 +117,9 @@ function chromeWidth() {
 
 function dims() {
   const el = host.value!
-  const width = GLASS ? Math.max(10, el.clientWidth - chromeWidth()) : Math.max(10, el.clientWidth - TREE_WIDTH)
+  const width = GLASS
+    ? Math.max(10, el.clientWidth - chromeWidth())
+    : Math.max(10, el.clientWidth - TREE_WIDTH)
   const height = Math.max(10, el.clientHeight - chromeHeight())
   return { width, height }
 }
@@ -187,9 +190,13 @@ function keepViewOptions(shapes: Shapes) {
 
   return {
     position,
-    ...(keptQuaternion ? { quaternion: keptQuaternion } : {}),
+    ...(keptQuaternion
+      ? { quaternion: keptQuaternion }
+      : {}),
     target: keptTarget,
-    ...(keptZoom != null ? { zoom: keptZoom } : {}),
+    ...(keptZoom != null
+      ? { zoom: keptZoom }
+      : {}),
   }
 }
 
@@ -199,13 +206,18 @@ function renderShapes(shapes: Shapes) {
   if (hasRendered)
     viewer.clear()
 
-  const keep = resetOnNextRender ? null : keepViewOptions(shapes)
+  const keep = resetOnNextRender
+    ? null
+    : keepViewOptions(shapes)
   resetOnNextRender = false
   // Zoom compensation only applies once a previous frame established a distance.
   const priorZoom = keep ? keptZoom : null
   const priorDistance = keep ? keptCameraDistance : null
 
-  viewer.render(shapes, renderOptions, { ...viewerOptions, ...(keep ?? {}) })
+  viewer.render(shapes, renderOptions, {
+    ...viewerOptions,
+    ...(keep ?? {}),
+  })
 
   // Re-seating to a new bounding box changes the orthographic camera distance;
   // rescale the kept zoom by the distance ratio so the object holds the same
@@ -234,17 +246,18 @@ function onResize() {
 }
 
 // Capture the current scene as a PNG data URL (a screenshot of the current view —
-// also handy as a gallery thumbnail). getImage() grabs the canvas only (no toolbar)
-// and hides the orientation marker itself; we additionally hide the coordinate axes
-// for a clean shot, then restore them. Returns null when nothing is rendered yet.
+// also handy as a gallery thumbnail). captureView() renders the user's camera
+// without the orientation marker, hover highlight or pivot sphere; the coordinate
+// axes are part of the scene, so hide them for a clean shot, then restore them.
+// Returns null when nothing is rendered yet.
 async function captureScreenshot(): Promise<string | null> {
   if (!viewer || !hasRendered)
     return null
   try {
     viewer.setAxes(false)
     viewer.setAxes0(false)
-    const { dataUrl } = await viewer.getImage('screenshot')
-    return typeof dataUrl === 'string' ? dataUrl : null
+    const { dataUrl }: CaptureViewResult = await viewer.captureView({ view: 'current' })
+    return dataUrl
   }
   finally {
     viewer.setAxes(viewerOptions.axes)
@@ -305,9 +318,9 @@ onBeforeUnmount(() => {
                px-3 py-1.5 text-xs text-error-700 shadow-sm backdrop-blur"
         role="status"
       >
-        <UIcon name="i-lucide-triangle-alert" class="size-3.5 shrink-0" />
+        <span class="i-lucide-triangle-alert size-3.5 shrink-0" />
         <span>Build failed — showing the last successful result</span>
-        <UButton
+        <Button
           size="xs"
           variant="link"
           color="error"
@@ -334,7 +347,7 @@ onBeforeUnmount(() => {
   margin: 0 !important;
 
   /* Pink accent — drives the active-tab underline + selected borders. */
-  --tcv-theme-blue: var(--ui-color-primary-500);
+  --tcv-theme-blue: var(--c-primary-500);
   /* Frosted-white glass panels (toolbar / tree / info). */
   --tcv-bg-overlay-color: rgba(255, 255, 255, 0.9);
   --tcv-bg-overlay-rest-color: rgba(255, 255, 255, 0.82);
@@ -342,10 +355,10 @@ onBeforeUnmount(() => {
      to match by the tcvIcons() plugin in vite.config.ts, which rewrites the SVG
      data URIs tcv bakes into its --tcv-icon-* vars. That plugin has to resolve
      the same tokens to literals — a var() inside a data URI is never substituted
-     — so keep its UI_COLORS in sync with the palette used here. */
-  --tcv-bg-highlight-color: var(--ui-color-primary-100);
-  --tcv-bg-pressed-color: var(--ui-color-primary-50);
-  --tcv-bg-pressed-border-color: var(--ui-color-primary-500);
+     — so it has to use the same palette as these --c-* vars (uno.config.ts). */
+  --tcv-bg-highlight-color: var(--c-primary-100);
+  --tcv-bg-pressed-color: var(--c-primary-50);
+  --tcv-bg-pressed-border-color: var(--c-primary-500);
   /* Axis + orientation-marker colors (X/Y/Z per 1b). */
   --tcv-x-color: #dc2626;
   --tcv-y-color: #16a34a;
@@ -354,10 +367,10 @@ onBeforeUnmount(() => {
   /* --tcv-shadow: rgba(157, 23, 77, 0.25);
   --tcv-menu-shadow: rgba(157, 23, 77, 0.25); */
   /* --tcv-bg-tooltip-color: #fdf2f8; */
-  --tcv-font-color: var(--ui-text);
+  --tcv-font-color: var(--c-neutral-700);
   /* The "clicked" indicator under a tree row; tcv's stock orange is the one warm
      color left in the pane. */
-  --tcv-theme-led: var(--ui-color-primary-500);
+  --tcv-theme-led: var(--c-primary-500);
 
   --tcv-ui-row-gap: 4px;
 
@@ -369,10 +382,13 @@ onBeforeUnmount(() => {
 
   /* Float the toolbar as a centered frosted pill over the canvas. tcv sizes it
      with an inline width/height, so override those with !important and let the
-     buttons determine the pill's natural size. */
+     buttons determine the pill's natural size. tcv (5.2) clips the toolbar's
+     sides with a clip-path, which would cut off the pill's shadow; the pill is
+     sized to its buttons, so there is nothing to clip. Its z-index (200) is kept,
+     above the tree card (100). */
   .tcv_cad_toolbar {
     position: absolute;
-    z-index: 100;
+    clip-path: none;
     top: 12px;
     left: 50%;
     transform: translateX(-50%);
@@ -427,14 +443,14 @@ onBeforeUnmount(() => {
   .tcv_tools_label,
   .tcv_info_label,
   .tcv_tab-selected {
-    color: var(--ui-color-primary-800);
+    color: var(--c-primary-800);
   }
 
   /* Hovered/highlighted tree row. tcv hardcodes its stock blue here rather than
      routing it through a --tcv-* var, so this is the one label color the theme
      vars can't otherwise reach. */
   .tv-node-label-highlight {
-    color: var(--ui-color-primary-500);
+    color: var(--c-primary-500);
   }
 
   .tcv_cad_info_wrapper {

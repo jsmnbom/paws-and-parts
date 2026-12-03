@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { branding } from '../branding'
+import Alert from './ui/Alert.vue'
+import Button from './ui/Button.vue'
 
 const props = defineProps<{
   stage: string
@@ -35,7 +37,7 @@ const hasDetails = computed(() => (props.error?.trim().length ?? 0) > 0 && props
       </h1>
 
       <div v-if="error" class="max-w-xl mx-auto">
-        <UAlert
+        <Alert
           color="error" variant="soft" icon="i-lucide-triangle-alert" title="Failed to start"
           :description="headline"
         />
@@ -45,7 +47,7 @@ const hasDetails = computed(() => (props.error?.trim().length ?? 0) > 0 && props
         </p>
 
         <div v-if="hasDetails" class="mt-3 text-center">
-          <UButton
+          <Button
             :icon="showDetails ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
             color="neutral" variant="ghost" size="xs"
             :label="showDetails ? 'Hide details' : 'Show details'"

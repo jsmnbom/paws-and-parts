@@ -142,7 +142,7 @@ export interface JsonSchemaProperty {
   widget?: 'slider' | 'shape' | 'select' | 'cards' | 'toggle'
   label?: string
   unit?: string
-  // Nuxt UI size for the field's widgets (e.g. "lg" for the shape pickers, "xs"
+  // Size for the field's widgets, the ui/ components' xs–xl scale (e.g. "lg" for the shape pickers, "xs"
   // for the minor tilt/brim sliders). Absent means the default size.
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl'
   // The slider's comfortable range (as opposed to minimum/maximum, the hard

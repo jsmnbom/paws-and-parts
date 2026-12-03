@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PrintabilityReport, ReportStatus } from '../lib/protocol'
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from 'reka-ui'
 
 // Generic renderer for an analysis report: an overall verdict banner followed by
 // a flat list of labelled value/status findings. Nothing here is chain-specific —
@@ -32,24 +33,21 @@ const ITEM_CLASS: Record<ReportStatus, string> = {
 <template>
   <!-- Collapsed by default to just the colored verdict line; the audience mostly
        knows how to print, so the per-metric detail is opt-in (click to expand). -->
-  <UCollapsible class="w-full">
-    <template #default="{ open }">
-      <button
-        type="button"
-        class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium ring-1 ring-inset"
-        :class="HEADER_CLASS[report.overall_status]"
-      >
-        <UIcon :name="ALERT_ICON[report.overall_status]" class="shrink-0" />
-        <span class="grow">{{ report.summary }}</span>
-        <UIcon
-          name="i-lucide-chevron-down"
-          class="shrink-0 transition-transform"
-          :class="{ 'rotate-180': open }"
-        />
-      </button>
-    </template>
+  <CollapsibleRoot v-slot="{ open }" class="w-full">
+    <CollapsibleTrigger
+      class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium ring-1 ring-inset"
+      :class="HEADER_CLASS[report.overall_status]"
+    >
+      <span :class="ALERT_ICON[report.overall_status]" class="shrink-0" aria-hidden="true" />
+      <span class="grow">{{ report.summary }}</span>
+      <span
+        class="i-lucide-chevron-down shrink-0 transition-transform"
+        :class="{ 'rotate-180': open }"
+        aria-hidden="true"
+      />
+    </CollapsibleTrigger>
 
-    <template #content>
+    <CollapsibleContent class="collapsible-content">
       <ul class="flex flex-col gap-2 pt-3">
         <li
           v-for="(item, ii) in report.items"
@@ -58,7 +56,7 @@ const ITEM_CLASS: Record<ReportStatus, string> = {
         >
           <div class="flex items-baseline justify-between gap-2">
             <span class="flex items-center gap-1.5 text-sm font-medium text-neutral-800">
-              <UIcon v-if="item.status" :name="ITEM_ICON[item.status]" :class="ITEM_CLASS[item.status]" />
+              <span v-if="item.status" :class="[ITEM_ICON[item.status], ITEM_CLASS[item.status]]" class="shrink-0" aria-hidden="true" />
               {{ item.label }}
             </span>
             <span class="shrink-0 tabular-nums text-sm font-semibold text-neutral-700">
@@ -71,6 +69,6 @@ const ITEM_CLASS: Record<ReportStatus, string> = {
           </p>
         </li>
       </ul>
-    </template>
-  </UCollapsible>
+    </CollapsibleContent>
+  </CollapsibleRoot>
 </template>

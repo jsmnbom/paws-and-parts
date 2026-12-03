@@ -1,18 +1,17 @@
 import type { Plugin } from 'vite'
 import { execSync } from 'node:child_process'
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { resolve as resolvePath } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { constants as zlibConstants, zstdCompressSync } from 'node:zlib'
-import { NuxtIconBundle } from '@nuxt/icon/vite'
-import ui from '@nuxt/ui/vite'
 import vue from '@vitejs/plugin-vue'
 import webpackStatsPlugin from 'rollup-plugin-webpack-stats'
+import UnoCSS from 'unocss/vite'
 import { defineConfig } from 'vite'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import { bootInputFiles, bootInputsHash, generatedInputsHash } from './scripts/boot-inputs.mjs'
+import { palette } from './uno.config.ts'
 
 // For hosts without SPA routing (e.g. GitHub Pages; Cloudflare uses wrangler.jsonc's
 // not_found_handling instead): there's no server-side rewrite, so a deep-link refresh (e.g.
@@ -34,6 +33,59 @@ function spaFallback(): Plugin {
   }
 }
 
+// index.html's only script is the tiny boot entry, which `import()`s the app (see
+// src/boot.ts). Left alone, the app's JS and CSS would start downloading only once
+// that entry has arrived and run; these tags let them load alongside it. The CSS is
+// a real stylesheet rather than a preload: Vite's preload helper skips a stylesheet
+// already linked (a `preload` it would link a second time), and as a render-blocking
+// stylesheet nothing paints unstyled. Runs before spaFallback copies the page.
+function preloadApp(): Plugin {
+  let base = '/'
+  return {
+    name: 'preload-app',
+    apply: 'build',
+    configResolved(config) {
+      base = config.base
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, { bundle }) {
+        if (!bundle)
+          return
+        const main = Object.values(bundle).find(c =>
+          c.type === 'chunk' && /[\\/]src[\\/]main\.ts$/.test(c.facadeModuleId ?? ''))
+        if (main?.type !== 'chunk') {
+          this.warn('preload-app: no chunk for src/main.ts; the app will load after the boot entry')
+          return
+        }
+        const scripts = new Set<string>()
+        const styles = new Set<string>()
+        const visit = (fileName: string) => {
+          const chunk = bundle[fileName]
+          if (chunk?.type !== 'chunk' || scripts.has(fileName) || chunk.isEntry)
+            return
+          scripts.add(fileName)
+          chunk.viteMetadata?.importedCss.forEach(css => styles.add(css))
+          chunk.imports.forEach(visit)
+        }
+        visit(main.fileName)
+        return [
+          ...[...scripts].map(file => ({
+            tag: 'link',
+            attrs: { rel: 'modulepreload', crossorigin: true, href: base + file },
+            injectTo: 'head' as const,
+          })),
+          ...[...styles].map(file => ({
+            tag: 'link',
+            attrs: { rel: 'stylesheet', crossorigin: true, href: base + file },
+            injectTo: 'head' as const,
+          })),
+        ]
+      },
+    },
+  }
+}
+
 // The boot assets in public/boot/ (`pnpm gen:boot`) bake in the wheels, the mocks
 // and the Pyodide version. This plugin keeps them honest: it hands the worker the
 // hash of the current inputs (`virtual:boot-inputs-hash`), which the worker checks
@@ -42,18 +94,47 @@ function spaFallback(): Plugin {
 // worker, which then refuses the stale assets with the command to run.
 function bootInputs(): Plugin {
   const id = 'virtual:boot-inputs-hash'
+  // public/boot.json, baked into the worker so it needn't fetch it before the assets.
+  const manifestId = 'virtual:boot-manifest'
+  const manifestFile = fileURLToPath(new URL('./public/boot.json', import.meta.url))
+  const readManifest = (): { pyodide?: string } | null => {
+    try {
+      return JSON.parse(readFileSync(manifestFile, 'utf8'))
+    }
+    catch {
+      return null
+    }
+  }
   const check = (): string | null => {
     const generated = generatedInputsHash()
-    if (generated === bootInputsHash())
-      return null
-    return generated
-      ? 'public/boot/ is out of date (its inputs changed): run `pnpm gen:boot`'
-      : 'public/boot/ has not been generated: run `pnpm gen:boot`'
+    if (generated !== bootInputsHash()) {
+      return generated
+        ? 'public/boot/ is out of date (its inputs changed): run `pnpm gen:boot`'
+        : 'public/boot/ has not been generated: run `pnpm gen:boot`'
+    }
+    // The boot assets, the devDependency and the worker's PYODIDE_VERSION must all
+    // name one Pyodide release.
+    const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+    const wanted = String(pkg.devDependencies?.pyodide ?? '').replace(/^[\^~=v]+/, '')
+    const made = readManifest()?.pyodide
+    if (made !== wanted)
+      return `public/boot/ was made for Pyodide ${made}, package.json pins ${wanted}: run \`pnpm gen:boot\``
+    const worker = readFileSync(new URL('./src/worker/pyodide.worker.ts', import.meta.url), 'utf8')
+    const loaded = /const PYODIDE_VERSION = '(v[^']+)'/.exec(worker)?.[1]
+    if (loaded !== `v${made}`)
+      return `The worker loads Pyodide ${loaded ?? '(PYODIDE_VERSION not found)'}, public/boot/ was made for ${made}`
+    return null
   }
   return {
     name: 'boot-inputs',
-    resolveId: source => (source === id ? `\0${id}` : null),
+    resolveId: source => (source === id || source === manifestId
+      ? `\0${source}`
+      : null),
     load(resolved) {
+      if (resolved === `\0${manifestId}`) {
+        this.addWatchFile(manifestFile)
+        return `export default ${JSON.stringify(readManifest())}`
+      }
       if (resolved !== `\0${id}`)
         return null
       for (const file of bootInputFiles())
@@ -73,6 +154,110 @@ function bootInputs(): Plugin {
   }
 }
 
+// The gallery's design list, scraped from each `src/designs/<slug>/design.py` in
+// Node, so the page carries only the metadata and each source stays its own lazy
+// chunk (manifest.ts's `loadSource`). Name and description come from the module
+// docstring (first line, then the rest), the rest from module-level dunders.
+const DESIGNS_DIR = fileURLToPath(new URL('./src/designs', import.meta.url))
+const DESIGN_FILE = /[\\/]src[\\/]designs[\\/][^\\/]+[\\/]design\.py$/
+
+interface DesignIndexEntry {
+  slug: string
+  name: string
+  description?: string
+  author?: string
+  blank: boolean
+  experimental: boolean
+  urls: { label: string, url: string }[]
+}
+
+/** A module-level string constant (`__author__ = "…"`). */
+function pyString(source: string, name: string): string | undefined {
+  const m = source.match(new RegExp(`^${name}\\s*=\\s*(['"])([\\s\\S]*?)\\1`, 'm'))
+  return m?.[2]
+}
+
+/** A module-level truthy flag (`__blank__ = True`). */
+function pyFlag(source: string, name: string): boolean {
+  return new RegExp(`^${name}\\s*=\\s*True\\b`, 'm').test(source)
+}
+
+/** The module docstring, split like `proto.py`'s `Choice`: first line, then the rest. */
+function pyDocstring(source: string): { name?: string, description?: string } {
+  const m = source.match(/^\s*[a-z]*("""|''')([\s\S]*?)\1/i)
+  if (!m)
+    return {}
+  const [first, ...rest] = m[2].trim().split('\n')
+  const description = rest.join('\n').trim()
+  return { name: first.trim() || undefined, description: description || undefined }
+}
+
+/** `__urls__ = {"label": "url", …}`: flat strings, so the first `}` closes it. */
+function pyUrls(source: string): { label: string, url: string }[] {
+  const block = source.match(/^__urls__\s*=\s*\{([\s\S]*?)\}/m)
+  if (!block)
+    return []
+  const pairs = block[1].matchAll(/(['"])(.*?)\1\s*:\s*(['"])(.*?)\3/g)
+  return Array.from(pairs, kv => ({
+    label: kv[2],
+    url: kv[4],
+  }))
+}
+
+function scrapeDesign(slug: string, source: string): DesignIndexEntry {
+  const { name, description } = pyDocstring(source)
+  return {
+    slug,
+    name: name ?? slug,
+    description,
+    author: pyString(source, '__author__'),
+    blank: pyFlag(source, '__blank__'),
+    experimental: pyFlag(source, '__experimental__'),
+    urls: pyUrls(source),
+  }
+}
+
+function designIndex(): Plugin {
+  const id = 'virtual:design-index'
+  return {
+    name: 'design-index',
+    resolveId: source => (source === id
+      ? `\0${id}`
+      : null),
+    load(resolved) {
+      if (resolved !== `\0${id}`)
+        return null
+      const index: DesignIndexEntry[] = []
+      for (const entry of readdirSync(DESIGNS_DIR, { withFileTypes: true })) {
+        const file = resolvePath(DESIGNS_DIR, entry.name, 'design.py')
+        if (!entry.isDirectory() || !existsSync(file))
+          continue
+        // Becomes an import of this module in the dev graph: an edit reloads the page.
+        this.addWatchFile(file)
+        index.push(scrapeDesign(entry.name, readFileSync(file, 'utf8')))
+      }
+      return `export default ${JSON.stringify(index)}`
+    },
+    configureServer(server) {
+      // A design.py that appears or goes away isn't in the graph yet (or anymore),
+      // so the directory itself is watched to rebuild the list.
+      server.watcher.add(DESIGNS_DIR)
+      const refresh = (file: string) => {
+        if (!DESIGN_FILE.test(file))
+          return
+        const graph = server.environments.client.moduleGraph
+        const mod = graph.getModuleById(`\0${id}`)
+        if (!mod)
+          return
+        graph.invalidateModule(mod)
+        server.ws.send({ type: 'full-reload' })
+      }
+      server.watcher.on('add', refresh)
+      server.watcher.on('unlink', refresh)
+    },
+  }
+}
+
 // BOOT_ZSTD=1 (the build for Cloudflare Workers static assets, see
 // .github/workflows/deploy.yml): store the boot files under dist/boot/
 // zstd-compressed and say so in a `_headers` file. Cloudflare then sends our bytes
@@ -84,8 +269,8 @@ function bootInputs(): Plugin {
 //
 // The same file sets caching. Everything with a content hash in its name (the
 // boot files, and Vite's own output in assets/) may be kept for a year without
-// revalidating; the boot manifest (boot.json), which names the current ones, is
-// always checked. Cloudflare's default for the rest (index.html) is to revalidate.
+// revalidating; the boot manifest (boot.json) is always checked (the worker has it
+// baked in and no longer fetches it, but tooling may). Cloudflare's default for the rest (index.html) is to revalidate.
 //
 // Off by default: a host without `_headers` (and `vite preview`) would serve the
 // compressed bytes unlabelled.
@@ -109,7 +294,9 @@ function zstdBoot(): Plugin {
           continue
         const file = resolvePath(entry.parentPath, entry.name)
         const raw = readFileSync(file)
-        const packed = zstdCompressSync(raw, { params: { [zlibConstants.ZSTD_c_compressionLevel]: 19 } })
+        const packed = zstdCompressSync(raw, {
+          params: { [zlibConstants.ZSTD_c_compressionLevel]: 19 },
+        })
         writeFileSync(file, packed)
         before += raw.length
         after += packed.length
@@ -134,33 +321,17 @@ function zstdBoot(): Plugin {
 // Values are rewritten in place, so tcv's own selectors and cascade survive and
 // Viewer.vue needs no icon rules of its own.
 //
-// Unlike Viewer.vue's rules, these can't be written as var(--ui-color-…): a data
-// URI is opaque to the CSS engine, so a var() inside one is never substituted and
-// just renders as an invalid color. The token therefore has to be resolved to a
-// literal at build time — read out of Tailwind's own theme, so --ui-color-* stays
-// the single source rather than a hex pasted in here.
-const UI_COLORS = { primary: 'pink', neutral: 'zinc' } as const // = ui({ colors })
-
-const tailwindTheme = readFileSync(
-  createRequire(import.meta.url).resolve('tailwindcss/theme.css'),
-  'utf8',
-)
-
-function uiColor(role: keyof typeof UI_COLORS, shade: number): string {
-  const name = `--color-${UI_COLORS[role]}-${shade}`
-  const value = new RegExp(`${name}:\\s*([^;]+)`).exec(tailwindTheme)?.[1]
-  if (!value)
-    throw new Error(`tcvIcons: ${name} not found in tailwindcss/theme.css`)
-  return value.trim()
-}
-
+// Unlike Viewer.vue's rules, these can't be written as var(--c-…): a data URI is
+// opaque to the CSS engine, so a var() inside one is never substituted and just
+// renders as an invalid color. The literals come from uno.config.ts's palette, so
+// it stays the single source rather than a value pasted in here.
 const TCV_ICON_COLORS = {
   /** Filled faces, and strokes that *are* the drawing. Matches --tcv-theme-blue. */
-  accent: uiColor('primary', 500),
+  accent: palette.primary[500],
   /** Hairline separating one filled face from the next. */
-  outline: uiColor('neutral', 500),
+  outline: palette.neutral[500],
   /** Hidden / empty tree glyphs, which have to read as "off". */
-  off: uiColor('neutral', 50),
+  off: palette.neutral[50],
 }
 
 // tcv's own colors, by the role they play inside the glyphs.
@@ -169,7 +340,9 @@ const TCV_INK = ['#444', '#333']
 const TCV_OFF = '#ddd'
 
 function encodeSvg(svg: string): string {
-  return encodeURIComponent(svg).replace(/[()]/g, c => (c === '(' ? '%28' : '%29'))
+  return encodeURIComponent(svg).replace(/[()]/g, c => (c === '('
+    ? '%28'
+    : '%29'))
 }
 
 function recolorIcon(svg: string): string {
@@ -206,8 +379,8 @@ const TCV_ICON_DECL = /(--tcv-icon-[\w-]+\s*:\s*url\("data:image\/svg\+xml,)([^"
 
 // tcv ships both a light and a dark icon set, and their source palettes collide —
 // `#ddd` is light's hidden-glyph grey but dark's outline stroke — so a single flat
-// map can't serve both. main.ts pins the app to light mode, so only that block is
-// remapped; the dark set is left as upstream ships it.
+// map can't serve both. Viewer.vue runs tcv with `theme: 'light'`, so only that
+// block is remapped; the dark set is left as upstream ships it.
 const TCV_LIGHT_BLOCK = /\[data-theme="light"\]\s*\{[\s\S]*?\n\}/
 
 // tcv's stylesheet also styles the whole page — `body { user-select: none;
@@ -301,46 +474,28 @@ export default defineConfig({
 
   plugins: [
     spaFallback(),
+    preloadApp(),
+    designIndex(),
     bootInputs(),
     zstdBoot(),
     tcvIcons(),
     vueDevTools(),
+    UnoCSS(),
     vue(),
-    ui({
-      ui: {
-        colors: UI_COLORS,
-        // Help text is paragraphs, not a label: Nuxt UI's stock tooltip is one
-        // truncated line (`h-6`, `truncate`). Let it wrap, keep the paragraph
-        // breaks proto.py leaves in descriptions, and allow selecting the text.
-        // `content` merges with the stock classes; `truncate` in `text` isn't a
-        // class tailwind-merge knows to drop for `whitespace-*`, so those win with `!`.
-        tooltip: {
-          slots: {
-            content: 'h-auto max-w-xs items-start py-1.5 select-text',
-            text: 'whitespace-pre-line! text-wrap overflow-visible',
-          },
-        },
-      },
-    }),
-    NuxtIconBundle({
-      scan: {
-        globInclude: [
-          'src/**/*.{vue,jsx,tsx,ts,md,mdc,mdx}',
-          'node_modules/@nuxt/ui/dist/**/*.{mjs,js}',
-        ],
-        globExclude: ['**/*.d.ts', '**/*.d.mts'],
-      },
-    }),
     webpackStatsPlugin(),
   ],
   worker: {
     format: 'es',
-    plugins: () => [bootInputs()], // the worker is bundled on its own: it imports the hash
+    plugins: () => [
+      bootInputs(),
+    ], // the worker is bundled on its own: it imports the hash
   },
   server: {
     // The uv-managed Python dev env lives in ./.venv; don't let its thousands of
     // files churn the dev-server file watcher.
-    watch: { ignored: ['**/.venv/**'] },
+    watch: {
+      ignored: ['**/.venv/**'],
+    },
   },
   // Pyodide itself comes from its CDN and the Python stack from public/boot/ at
   // runtime; nothing to pre-bundle for them here.

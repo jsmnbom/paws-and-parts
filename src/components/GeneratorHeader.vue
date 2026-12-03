@@ -2,6 +2,9 @@
 import { useClipboard } from '@vueuse/core'
 import { computed } from 'vue'
 import { branding } from '../branding'
+import Badge from './ui/Badge.vue'
+import Button from './ui/Button.vue'
+import DropdownMenu from './ui/DropdownMenu.vue'
 
 // The generator's title bar. It has to live in two places — inside the controls pane
 // on desktop, spanning the top of the screen above the viewer on mobile — so it's a
@@ -30,31 +33,34 @@ function copyLink() {
 // Compact only: the same actions the wide layout spreads across the header, the form
 // footer and the preset strip. "View code" is in here because its footer button is
 // hidden on mobile; "Reset to defaults" because the menu is always in reach.
-const menuItems = computed(() => [[
-  {
-    label: copied.value ? 'Copied!' : 'Copy link',
-    icon: copied.value ? 'i-lucide-check' : 'i-lucide-link',
-    onSelect: copyLink,
-  },
-  {
-    label: 'Screenshot',
-    icon: 'i-lucide-camera',
-    disabled: !props.hasShapes,
-    onSelect: () => emit('screenshot'),
-  },
-  {
-    label: 'View code',
-    icon: 'i-lucide-code',
-    onSelect: () => emit('openCode'),
-  },
-], [
-  {
-    label: 'Reset to defaults',
-    icon: 'i-lucide-rotate-ccw',
-    disabled: !props.canReset,
-    onSelect: () => emit('reset'),
-  },
-]])
+const menuItems = computed(() => [
+  [
+    {
+      label: copied.value ? 'Copied!' : 'Copy link',
+      icon: copied.value ? 'i-lucide-check' : 'i-lucide-link',
+      onSelect: copyLink,
+    },
+    {
+      label: 'Screenshot',
+      icon: 'i-lucide-camera',
+      disabled: !props.hasShapes,
+      onSelect: () => emit('screenshot'),
+    },
+    {
+      label: 'View code',
+      icon: 'i-lucide-code',
+      onSelect: () => emit('openCode'),
+    },
+  ],
+  [
+    {
+      label: 'Reset to defaults',
+      icon: 'i-lucide-rotate-ccw',
+      disabled: !props.canReset,
+      onSelect: () => emit('reset'),
+    },
+  ],
+])
 </script>
 
 <template>
@@ -64,7 +70,7 @@ const menuItems = computed(() => [[
       :class="compact ? 'items-center py-2' : ''"
     >
       <div class="flex min-w-0 items-start gap-2" :class="compact ? 'items-center' : ''">
-        <UButton
+        <Button
           size="xs"
           variant="ghost"
           color="neutral"
@@ -81,7 +87,7 @@ const menuItems = computed(() => [[
             </h1>
             <!-- The gallery's `__experimental__` badge follows the design in here, where
                  it sits right above the export button. -->
-            <UBadge
+            <Badge
               v-if="experimental"
               size="sm"
               variant="subtle"
@@ -91,7 +97,7 @@ const menuItems = computed(() => [[
               title="Still being worked out — geometry and parameters may change"
             >
               Experimental
-            </UBadge>
+            </Badge>
           </div>
           <p v-if="!compact" class="text-sm text-neutral-500">
             {{ branding.galleryName }}
@@ -101,7 +107,7 @@ const menuItems = computed(() => [[
 
       <!-- Wide: the actions are always visible, stacked beside the title. -->
       <div v-if="!compact" class="flex shrink-0 flex-col items-end">
-        <UButton
+        <Button
           size="xs"
           variant="ghost"
           color="neutral"
@@ -109,7 +115,7 @@ const menuItems = computed(() => [[
           :label="copied ? 'Copied!' : 'Copy link'"
           @click="copyLink"
         />
-        <UButton
+        <Button
           size="xs"
           variant="ghost"
           color="neutral"
@@ -122,8 +128,8 @@ const menuItems = computed(() => [[
       </div>
 
       <!-- Compact: one target, so the title keeps the width on a narrow screen. -->
-      <UDropdownMenu v-else :items="menuItems" :content="{ align: 'end' }">
-        <UButton
+      <DropdownMenu v-else :items="menuItems" :content="{ align: 'end' }">
+        <Button
           size="sm"
           variant="ghost"
           color="neutral"
@@ -131,7 +137,7 @@ const menuItems = computed(() => [[
           title="Actions"
           class="shrink-0"
         />
-      </UDropdownMenu>
+      </DropdownMenu>
     </div>
   </header>
 </template>
