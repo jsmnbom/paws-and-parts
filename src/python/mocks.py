@@ -86,6 +86,7 @@ _mock(
   },
 )
 
+
 # --- Mock scipy ---
 # build123d and its ocp_gordon dependency import these at module load, but only
 # ever call into them on code paths the chain generator never touches (convex
@@ -167,9 +168,7 @@ _mock("lib3mf", "2.4.1", modules={"lib3mf": _MAGIC})
 # runs — but the real wheel would pull in Pillow, pygltflib (and its
 # dataclasses-json/marshmallow tree) and platformdirs at boot. A stub module
 # keeps the load-time ``from threejs_materials import ...`` working.
-_mock(
-  "threejs-materials", "1.2.5", modules={"threejs_materials": _MAGIC}
-)
+_mock("threejs-materials", "1.2.5", modules={"threejs_materials": _MAGIC})
 
 # --- Mock requests: build123d/exporters3d.py does ``import requests`` at package
 # load, for one function that uploads a STEP file to a URL, which this app never

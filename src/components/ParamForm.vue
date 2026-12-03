@@ -108,6 +108,17 @@ const advancedFields = computed<Field[]>(() =>
   visible.value.filter(([, p]) => p.advanced).map(([name, p]) => resolveField(name, p)),
 )
 
+// Map field name -> first error message. Errors with an empty loc are form-level.
+const errorFor = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const e of props.fieldErrors) {
+    const key = e.loc[0]
+    if (key && !map[key])
+      map[key] = e.msg
+  }
+  return map
+})
+
 // Closed until asked for — except that a validation error inside it must never
 // hide, so an errored advanced field forces the disclosure open.
 const advancedOpen = ref(false)
@@ -123,17 +134,6 @@ const groupStart = computed(() => {
   if (!props.presetGroupLabel)
     return null
   return mainFields.value.find(f => !props.schema.properties[f.name]?.preset_stable)?.name ?? null
-})
-
-// Map field name -> first error message. Errors with an empty loc are form-level.
-const errorFor = computed<Record<string, string>>(() => {
-  const map: Record<string, string> = {}
-  for (const e of props.fieldErrors) {
-    const key = e.loc[0]
-    if (key && !map[key])
-      map[key] = e.msg
-  }
-  return map
 })
 
 const formErrors = computed(() => props.fieldErrors.filter(e => e.loc.length === 0))

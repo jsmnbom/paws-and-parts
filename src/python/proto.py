@@ -1121,7 +1121,9 @@ def memo(fn: Callable[PS, T]) -> Callable[PS, T]:
 
   Each call hands out a copy of the cached shape(s) (see ``_handout``), so the
   result is the caller's to relabel or modify."""
-  cache: OrderedDict[int, tuple[dict[str, Any], tuple, dict[str, Any], Any]] = OrderedDict()
+  cache: OrderedDict[int, tuple[dict[str, Any], tuple, dict[str, Any], Any]] = (
+    OrderedDict()
+  )
   _memo_caches[f"{fn.__module__}.{fn.__qualname__}"] = cache
   counter = iter(range(1 << 62))
 

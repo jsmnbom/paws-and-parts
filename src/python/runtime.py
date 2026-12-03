@@ -25,9 +25,17 @@ from ocp_tessellate.convert import tessellate_group, to_ocpgroup
 from ocp_tessellate.utils import numpy_to_json
 from pydantic import ValidationError
 
-from proto import BaseModel, Design, Report, clear_memo, fast_patch, load_design, memo_stats
+from proto import (
+  BaseModel,
+  Design,
+  Report,
+  clear_memo,
+  fast_patch,
+  load_design,
+  memo_stats,
+)
 
-# nanocct experiment: the trimmed nanocct build leaves the IGES toolkit out, so
+# The trimmed nanocct build leaves the IGES toolkit out, so
 # ``IGESControl_Controller`` is a placeholder that raises when used. build123d's
 # ``export_step`` calls ``IGESControl_Controller.Init_s()`` only to register IGES
 # parameters, which STEP export doesn't need — stand a no-op in when it's missing.
@@ -149,7 +157,11 @@ def _flatten_edges(shape) -> None:
   if not isinstance(shape, dict):
     return
   edges = shape.get("edges")
-  if shape.get("segments_per_edge") is not None and edges is not None and getattr(edges, "ndim", 1) > 1:
+  if (
+    shape.get("segments_per_edge") is not None
+    and edges is not None
+    and getattr(edges, "ndim", 1) > 1
+  ):
     shape["edges"] = edges.reshape(-1)
 
 
@@ -221,7 +233,12 @@ def build_geometry(params_json: str) -> str:
   _staged_params = None
 
   if ActiveDesign is None:
-    return json.dumps({"ok": False, "errors": [{"loc": [], "msg": "No design loaded", "type": "no_design"}]})
+    return json.dumps(
+      {
+        "ok": False,
+        "errors": [{"loc": [], "msg": "No design loaded", "type": "no_design"}],
+      }
+    )
 
   data = json.loads(params_json)
   try:
@@ -246,7 +263,12 @@ def build_tessellate() -> str:
   """Phase 2 — tessellate the staged geometry and post it to the viewer (a side
   effect of ``show``, over the host bridge)."""
   if _staged is None:
-    return json.dumps({"ok": False, "errors": [{"loc": [], "msg": "Nothing staged", "type": "build_error"}]})
+    return json.dumps(
+      {
+        "ok": False,
+        "errors": [{"loc": [], "msg": "Nothing staged", "type": "build_error"}],
+      }
+    )
   show(_staged, progress=None)
   return json.dumps({"ok": True})
 
@@ -256,7 +278,12 @@ def build_analyze() -> str:
   analysis failure break a build whose geometry is already on screen."""
   global _staged, _staged_params, _last_built
   if _staged is None or ActiveDesign is None:
-    return json.dumps({"ok": False, "errors": [{"loc": [], "msg": "Nothing staged", "type": "build_error"}]})
+    return json.dumps(
+      {
+        "ok": False,
+        "errors": [{"loc": [], "msg": "Nothing staged", "type": "build_error"}],
+      }
+    )
   try:
     with fast_patch(ActiveDesign.FAST_PATCH):
       report = _staged.analyze().to_dict()
@@ -293,7 +320,11 @@ def export_bytes(params_json: str, fmt: str, name: str):
 
   data = json.loads(params_json)
   params = ActiveDesign.Parameters(**data)
-  if _last_built is not None and _last_built[0] is ActiveDesign and _last_built[1] == params:
+  if (
+    _last_built is not None
+    and _last_built[0] is ActiveDesign
+    and _last_built[1] == params
+  ):
     shape = _last_built[2]
   else:
     with fast_patch(ActiveDesign.FAST_PATCH):
@@ -326,7 +357,9 @@ def export_bytes(params_json: str, fmt: str, name: str):
           print_location=obj_spec.print_location,
         )
         for part_spec in obj_spec.parts:
-          obj.add_part(part_spec.shape, name=part_spec.name, extruder=part_spec.extruder)
+          obj.add_part(
+            part_spec.shape, name=part_spec.name, extruder=part_spec.extruder
+          )
     elif len(shape.children) > 0:
       obj = proj.add_object(None, name=name)
       for child in shape.children:

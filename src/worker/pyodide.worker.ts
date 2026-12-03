@@ -19,11 +19,11 @@ import type {
   WorkerRequest,
   WorkerResponse,
 } from '../lib/protocol'
+import BOOT_INPUTS_HASH from 'virtual:boot-inputs-hash'
 import labStubsSrc from '../python/lab_stubs.py?raw'
 import lazyImportsSrc from '../python/lazy_imports.py?raw'
 import protoSrc from '../python/proto.py?raw'
 import runtimeSrc from '../python/runtime.py?raw'
-import BOOT_INPUTS_HASH from 'virtual:boot-inputs-hash'
 
 const PYODIDE_VERSION = 'v314.0.7'
 const PYODIDE_INDEX_URL = `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full/`
@@ -80,6 +80,10 @@ function boot(stage: string, progress: number) {
 // side too, over `host_bridge.measure`: the slow imports inside `import build123d`
 // are timed by IMPORT_TIMING_ON below, and nest under that stage.
 
+// The boot stages' durations, for the one-line summary logged once ready; null
+// afterwards, so later spans (reloads, builds) aren't collected.
+let bootSpans: string[] | null = []
+
 function measure(name: string, start: number, end: number = performance.now(), summarize = false) {
   performance.measure(`lab:${name}`, { start, end })
   if (summarize)
@@ -95,10 +99,6 @@ async function span<T>(name: string, fn: () => T | Promise<T>): Promise<T> {
     measure(name, start, performance.now(), true)
   }
 }
-
-// The boot stages' durations, for the one-line summary logged once ready; null
-// afterwards, so later spans (reloads, builds) aren't collected.
-let bootSpans: string[] | null = []
 
 // Wraps `builtins.__import__` for the duration of the boot imports: an absolute
 // import of a module not loaded yet that takes >= 20 ms becomes an
@@ -131,7 +131,7 @@ const IMPORT_TIMING_OFF = 'builtins.__import__ = _import\ndel _timed_import, _im
 // each named by a hash of its contents, and public/boot.json, the manifest that
 // lists the current names, the Pyodide version and a hash of what they were made
 // from. Nothing is installed at boot, and there is no slower path without these files.
-const BOOT_ASSETS_URL = new URL(`${import.meta.env.BASE_URL}boot/`, self.location.origin).href
+const BOOT_ASSETS_URL = new URL(`${import.meta.env.BASE_URL}boot/`, globalThis.location.origin).href
 
 interface BootManifest {
   pyodide: string
@@ -139,8 +139,10 @@ interface BootManifest {
   inputs: string
   snapshot: string
   image: string
-  /** Compiled modules in load order: the file under public/boot/ and the path its
-   * wheel would have installed it to. */
+  /**
+   * Compiled modules in load order: the file under public/boot/ and the path its
+   * wheel would have installed it to.
+   */
   wasm: { file: string, path: string }[]
 }
 

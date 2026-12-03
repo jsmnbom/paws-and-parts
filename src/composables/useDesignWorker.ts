@@ -212,16 +212,17 @@ export function useDesignWorker() {
           buildPending.value = buildTimer !== null
         }
         break
-      case 'build-timing':
+      case 'build-timing': {
+        const cacheNote = msg.cacheHits || msg.cacheMisses
+          ? `, sub-part cache ${msg.cacheHits ?? 0} hit / ${msg.cacheMisses ?? 0} miss`
+          : ''
         log(
           `build ${msg.id}: geometry ${fmtMs(msg.geometryMs)}, `
           + `tessellate ${fmtMs(msg.tessellateMs)}, analyze ${fmtMs(msg.analyzeMs)}, `
-          + `total ${fmtMs(msg.totalMs)}`
-          + (msg.cacheHits || msg.cacheMisses
-            ? `, sub-part cache ${msg.cacheHits ?? 0} hit / ${msg.cacheMisses ?? 0} miss`
-            : ''),
+          + `total ${fmtMs(msg.totalMs)}${cacheNote}`,
         )
         break
+      }
       case 'build-cancelled':
         // The worker gave up on a build partway through. Normally we superseded
         // it ourselves, and `buildPending` stays set through the successor — from

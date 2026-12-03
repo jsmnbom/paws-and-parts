@@ -41,7 +41,8 @@ function derefProperty(root: JsonSchema, ref: string): JsonSchemaProperty {
   while (current && current.startsWith('#/') && !seen.has(current)) {
     seen.add(current)
     const node = resolvePointer(root, current.slice(2))
-    if (!node || typeof node !== 'object') return {}
+    if (!node || typeof node !== 'object')
+      return {}
     const next = (node as { $ref?: unknown }).$ref
     if (typeof next === 'string') {
       current = next
@@ -56,7 +57,8 @@ function derefProperty(root: JsonSchema, ref: string): JsonSchemaProperty {
 function resolvePointer(root: unknown, pointer: string): unknown {
   let node: unknown = root
   for (const raw of pointer.split('/')) {
-    if (node == null || typeof node !== 'object') return undefined
+    if (node == null || typeof node !== 'object')
+      return undefined
     const key = raw.replace(/~1/g, '/').replace(/~0/g, '~')
     node = (node as Record<string, unknown>)[key]
   }

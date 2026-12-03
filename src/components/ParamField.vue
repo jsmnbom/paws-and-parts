@@ -31,6 +31,10 @@ function toggleHelp() {
     helpOpen.value = !helpOpen.value
 }
 
+// A select's value, typed for ShapeSelect. (Cast here, not in the template: there
+// eslint reads the `|` of a union as a Vue 2 filter.)
+const selectValue = computed(() => props.modelValue as number | string)
+
 // Offer a way back to the schema default once the value has left it.
 const changed = computed(() =>
   props.field.default !== undefined && props.modelValue !== props.field.default,
@@ -161,7 +165,7 @@ function numberFormatOptions(f: SliderField) {
 
     <ShapeSelect
       v-else-if="field.kind === 'select'"
-      :model-value="modelValue as number | string"
+      :model-value="selectValue"
       :options="field.options"
       :size="field.size"
       @update:model-value="(v: number | string) => emit('update:modelValue', v)"

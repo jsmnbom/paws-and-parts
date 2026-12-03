@@ -78,7 +78,7 @@ function pyFlag(source: string, name: string): boolean {
  * is by definition the first statement, so it's anchored to the file start.
  */
 function pyDocstring(source: string): { name?: string, description?: string } {
-  const m = source.match(/^\s*(?:[a-zA-Z]*)("""|''')([\s\S]*?)\1/)
+  const m = source.match(/^\s*[a-z]*("""|''')([\s\S]*?)\1/i)
   if (!m)
     return {}
   const [first, ...rest] = m[2].trim().split('\n')

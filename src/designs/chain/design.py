@@ -698,9 +698,7 @@ class Chain(Design[Parameters]):
     if self.params.brim == "ears" and self.ears[0]:
       # The ears aren't fused into the build (see `_brim_ears`), so fuse one
       # link's here: the bed sees the union of the link's strip and its discs.
-      eff_area = (
-        (self.base_links[0] + self.ears[0]).faces().sort_by(Axis.Z)[0].area
-      )
+      eff_area = (self.base_links[0] + self.ears[0]).faces().sort_by(Axis.Z)[0].area
       report.check_bed_contact(eff_area, label="Bed contact with mouse ears")
     else:
       bare_area = self.base_links[0].faces().sort_by(Axis.Z)[0].area

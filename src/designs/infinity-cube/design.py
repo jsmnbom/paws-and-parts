@@ -486,8 +486,7 @@ def _flat_connector_locations(params: Parameters, connector: Part) -> list[Locat
   size = connector.bounding_box(optimal=False).size
   gap = _bed_gap(params)
   return [
-    Location(loc.position)
-    for loc in GridLocations(size.X + gap, size.Y + gap, 4, 2)
+    Location(loc.position) for loc in GridLocations(size.X + gap, size.Y + gap, 4, 2)
   ]
 
 
@@ -595,7 +594,9 @@ class InfinityCube(Design[Parameters]):
     # Both arrangements, as Location tables over those same three solids: the
     # viewer shows one, and the export needs the other to place each piece on the
     # bed. Only locations, so carrying both costs nothing.
-    asm_sides, asm_cube_locs = (list(t) for t in zip(*_assembled_cube_locations(params)))
+    asm_sides, asm_cube_locs = (
+      list(t) for t in zip(*_assembled_cube_locations(params))
+    )
     asm_cube_bases = [bases[side] for side in asm_sides]
     asm_conn_locs = _assembled_connector_locations(params)
     # Assembled, the cubes and connectors are one rigid body, so they share a
