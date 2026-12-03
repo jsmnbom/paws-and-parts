@@ -69,14 +69,14 @@ uv run ruff format src/python   # ruff is formatting-only; type-checking is Pyla
 - **`scripts/gen-boot-assets.mjs`** — turns those into `public/boot/`: one image
   of site-packages as bytecode, the compiled modules as separately served `.wasm`
   files, and a memory snapshot of the interpreter, all named by content hash.
-- **`src/python/runtime.py`** — binds the seam (`load_design`), routes ocp_vscode
-  tessellation through a host bridge (no socket), and exposes schema / build /
-  export / hot-reload helpers.
+- **`src/python/runtime.py`** — binds the seam (`load_design`), tessellates with
+  ocp-tessellate and posts the result to the viewer over a host bridge, and exposes
+  schema / build / export / hot-reload helpers.
 - **`src/worker/pyodide.worker.ts`** — boots Pyodide from those assets once, then
-  serves debounced, latest-wins build requests and STEP exports.
+  serves latest-wins build requests and STEP / 3MF exports.
 - **`src/composables/useDesignWorker.ts`** — worker lifecycle + reactive state.
-- **`src/components/`** — `BootProgress`, `ParamForm` (generated from the JSON
-  schema), `Viewer` (three-cad-viewer wrapper).
+- **`src/components/`** — `BootProgress`, `BuildProgress`, `ParamForm` (generated
+  from the JSON schema), `Viewer` (three-cad-viewer wrapper), `PrintabilityPanel`.
 
 First load downloads about 17 MB and boots in a second or two; a boot progress bar
 covers it. After that, each parameter change re-runs the design and re-tessellates
