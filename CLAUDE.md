@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **build123d-lab** — a browser playground for parametric 3D-printable **designs**.
 Everything runs client-side: Python (build123d) executes in a web worker via
-Pyodide + OCP.wasm, geometry is tessellated with ocp-tessellate and rendered with
+Pyodide + nanocct (OCCT compiled to WebAssembly), geometry is tessellated with ocp-tessellate and rendered with
 three-cad-viewer. No server. See `README.md` for the stack table.
 
 **Engine vs. content.** `build123d-lab` is the reusable engine (the Vue app shell,
@@ -23,6 +23,10 @@ Toolchain is managed with [mise] (`.mise.toml` pins Node 25, pnpm 10, Python 3.1
 mise install          # toolchain
 pnpm install          # JS/TS deps
 uv sync --extra dev   # Python dev env, for authoring/type-checking src/python natively
+
+pnpm fetch:wheels     # the kernel + ported wheels into vendor/wheels/ (needs gh)
+pnpm gen:boot         # build public/boot/ from the wheels; rerun after changing them,
+                      # mocks.py, wheels.py or the Pyodide version (see below)
 
 pnpm dev              # Vite dev server (http://localhost:5173)
 pnpm typecheck        # vue-tsc --noEmit
@@ -165,15 +169,19 @@ Data flows main thread ↔ worker over a typed message protocol in
 touching cross-boundary code.
 
 - **Routing / views.** `src/main.ts` uses `createWebHistory` (real paths, no hash;
-  `BASE_URL` carries the Pages subpath). `/` → `src/views/Gallery.vue` (design cards
+  `BASE_URL` carries a subpath if the host needs one). `/` → `src/views/Gallery.vue` (design cards
   from `manifest.ts`); `/m/:slug` → `src/views/Generator.vue` (the form+viewer for
   one design). `App.vue` constructs the **one** worker at the app root and
-  `provide()`s it (`designWorkerKey`) so its OCP boot warms while the gallery is
-  browsed; both views inject it. `dist/404.html` (a copy of `index.html`, emitted by
-  the `spaFallback` Vite plugin) is the GitHub Pages SPA deep-link fallback.
-- `src/worker/pyodide.worker.ts` — boots Pyodide once, then serves requests. It
-  `exec`s the Python assets in order: `install.py` → writes `proto.py` to the FS
-  (it must be *importable*, the rest are exec'd into globals) → `runtime.py`. It
+  `provide()`s it (`designWorkerKey`) so its boot warms while the gallery is
+  browsed; both views inject it. Deep links are the host's job: on Cloudflare
+  `wrangler.jsonc` serves `index.html` for unknown paths (`dist/404.html`, from the
+  `spaFallback` Vite plugin, is the same trick for hosts like GitHub Pages).
+- `src/worker/pyodide.worker.ts` — boots Pyodide once, then serves requests. Boot
+  installs nothing: it restores a memory snapshot, lays site-packages down from one
+  image and preloads the stream-compiled wasm modules (all from `public/boot/`, see
+  "Python packages and boot assets"), then runs `lazy_imports.py` → `import
+  build123d` → writes `proto.py` to the FS (it must be *importable*) → `runtime.py`.
+  Each stage is timed, and the worker logs a one-line `boot …s:` summary. It
   boots with **no design**; the main thread sends `reload-design` (a bundled
   design's source) to bind one. A `host_bridge` JsModule lets
   Python post the tessellated Shapes tree straight to the main thread. Scheduler
@@ -183,9 +191,9 @@ touching cross-boundary code.
   them, so a build the user has already superseded is **abandoned at the next
   phase boundary** (`build_abandon`, a `build-cancelled` reply, no frame). Those
   boundaries are the only place cancellation is possible at all: while Python
-  runs, the worker's event loop is blocked, and OCP's C++ calls have no interrupt
+  runs, the worker's event loop is blocked, and the kernel's C++ calls have no interrupt
   points (CPython's own would need a `SharedArrayBuffer`, i.e. cross-origin
-  isolation, which GitHub Pages can't give us).
+  isolation, which we don't set up).
 - `src/python/runtime.py` — holds the active seam as `ActiveDesign` (bound by
   `reload_design`), and exposes worker-facing helpers: `get_schema_json`, the
   build phases `build_geometry` (validate → `ActiveDesign(params)`, staged in
@@ -233,8 +241,8 @@ touching cross-boundary code.
 
 Full regeneration on every parameter change (no incremental updates) — each
 change re-runs `ActiveDesign(params)` and re-tessellates the whole design. First
-load compiles OCP.wasm (tens of seconds); the boot progress bar covers it and is a
-separate UI state from the sub-second per-build bar (`BuildProgress.vue`).
+load downloads about 17 MB and boots in a second or two; the boot progress bar
+covers it and is a separate UI state from the sub-second per-build bar (`BuildProgress.vue`).
 
 In dev, editing a `src/designs/<slug>/design.py` triggers a Vite page reload;
 because the **SharedWorker survives page reloads**, the page reconnects to the
@@ -242,54 +250,97 @@ already-booted backend (no Pyodide reboot) and the Generator re-selects the fres
 source via `reload-design` — effectively a hot-swap with no boot bar. Editing an engine asset (worker/`proto.py`/`runtime.py`/…) still does a full
 reload *and* reboots the interpreter (those are in the worker's import graph).
 
-## Version pinning — these move together
+## Python packages and boot assets — these move together
 
-The Python packages are installed **in the browser by exact wheel URL with
-`deps=False`** (`src/python/install.py`), so no dependency resolution runs at
-boot. `REQUIREMENTS` is the human-editable pin list; `_WHEEL_URLS` is generated.
-The `-OCP.wasm` wheels are custom OpenCascade builds matched to specific
-build123d / ocp-tessellate / three-cad-viewer versions. When bumping any of
-these, bump them **as a set**, then regenerate:
+**Nothing is installed in the browser.** Everything Python boots from is made
+ahead of time by `pnpm gen:boot` (`scripts/gen-boot-assets.mjs`, with its Python
+half in `scripts/boot_image.py`) and served from `public/` (git-ignored):
 
-```sh
-pnpm gen:wheels   # node scripts/gen-pyodide-wheels.mjs — resolves + rewrites _WHEEL_URLS
-```
+- `boot/site.<hash>.bin` — all of site-packages in one file: every wheel unpacked,
+  compiled to **bytecode only** (no `.py`; tracebacks into library code have no
+  source lines), trimmed (no metadata, type stubs, headers; parts of numpy and
+  pydantic nothing imports — the `DROPPED` list), plus the stand-in modules. The
+  worker lays it down into Pyodide's in-memory filesystem (`restoreSite`).
+- `boot/wasm/…<hash>.wasm` — each compiled module (the kernel, numpy,
+  pydantic_core) as a served file. The worker stream-compiles them while Python
+  starts and hands them to Emscripten as already-loaded libraries; in the image an
+  empty file stands where each module was.
+- `boot/snapshot.<hash>.bin` — a Pyodide memory snapshot of the bare interpreter
+  with the stdlib modules the boot imports already imported (private Pyodide API:
+  `_makeSnapshot` / `_loadSnapshot`). It cannot hold packages.
+- `boot.json` — the manifest: those file names, the Pyodide version, and a hash of
+  the generator's inputs.
 
-Coupled invariants to keep in sync by hand:
+The generator boots the app in Node from the image it is about to write (once
+plainly, once on the snapshot), so a bad trim or mock fails there, not in the
+browser.
+
+**Inputs** (`scripts/boot-inputs.mjs` lists and hashes them):
+
+- `src/python/wheels.py` — the wheel list, data only: `REQUIREMENTS` (the human
+  pins), `WHEEL_URLS` (exact PyPI URLs), `LOCAL_WHEELS` and `KERNEL_WHEEL`.
+  Pyodide's own packages (numpy, pydantic and their deps) are named in the
+  generator (`BUILTINS`) and come from the Pyodide release.
+- `vendor/wheels/` (git-ignored) — the wheels that are not on PyPI: the **nanocct**
+  kernel (nanobind bindings for OCCT 8.0.2, a trimmed build: only the classes the
+  stack imports are bound, OCCT linked statically into one module, fonts/text in,
+  IGES/glTF/STL/mesh readers out, no docstrings) and the packages ported to it
+  (build123d, ocpsvg, ocp_gordon, orca123d, build123d-utils-jas, each `+nanocct`).
+  `pnpm fetch:wheels` unpacks them from a draft GitHub release (needs a logged-in
+  `gh` with write access); the tag is in that script in `package.json`.
+- `src/python/mocks.py` — stand-ins for packages build123d imports at load but this
+  app doesn't ship (IPython, ezdxf, scipy, lib3mf, threejs-materials, requests,
+  svgwrite). Each module is a `lab_stubs.Stub` factory: holding one is fine,
+  *calling* one raises `StubbedError` by name. Two are real code: scipy's
+  `cKDTree.query_pairs` (every `Wire` goes through it) and fontTools, replaced by
+  `src/python/lite/fonttools_ttlib.py` (the two font tables build123d reads).
+- The Pyodide version (`pyodide` devDependency).
+
+**Staleness is enforced.** The manifest records the inputs' hash; a Vite plugin
+(`bootInputs` in `vite.config.ts`) gives the worker the current hash
+(`virtual:boot-inputs-hash`) and fails `pnpm build` on a mismatch. So after
+changing any input, run `pnpm gen:boot` — until then the worker refuses to boot
+with that instruction.
+
+Coupled invariants still kept by hand:
 - `PYODIDE_VERSION` in `pyodide.worker.ts` **must equal** the `pyodide`
-  devDependency (`gen:wheels` guards this).
-- The worker's `loadPackage([...])` list must cover the built-in deps the pinned
-  wheels need (they're installed `deps=False`); `gen:wheels` prints the required
-  built-in roots.
-- `build123d-utils-jas` (the fast patch, `printing` fastener helpers) is pure
-  Python; it imports scipy at load, which the mock block already stubs.
-- `typing-extensions`: build123d 0.13 needs ≥ 4.16 (`typing_extensions.sentinel`)
-  but every Pyodide 314.x ships 4.15 as a built-in (a pydantic dep), so
-  `install.py` deletes the built-in's files and `_WHEEL_URLS` carries the PyPI
-  wheel (`gen:wheels` does the same with `micropip.uninstall`). Drop that once Pyodide's own is new enough.
-- The Pyodide built-ins also bound pure-Python pins: `gen:wheels` fails when a
-  wheel requires a newer built-in than this Pyodide has (orca123d 0.1.x needs
-  numpy ≥ 2.4.6, which is why Pyodide is on 314.0.7, not 314.0.2).
-- `pyproject.toml` deps mirror the browser pins so native authoring/type-checking
-  hits the same API surface. `.venv` is not what runs in the browser.
-- The `# === MOCKS ===` block in `install.py` stubs out browser-unusable/heavy
-  deps (IPython, ezdxf, scipy/sklearn/sympy, lib3mf, threejs-materials, requests) that
-  build123d imports at load but this app's code paths don't exercise (keep
-  `MOCKS` in `gen-pyodide-wheels.mjs` in step). The worker does **not** use micropip
-  (its import alone cost 0.3 s of boot): the block only declares the mocks
-  (`_mock(...)`), `install.py` writes their modules into site-packages and installs
-  each wheel with Pyodide's own `pyodide_js._api.install`; only `gen:wheels` hands
-  the same declarations to micropip, to resolve. The stub modules are
-  `lab_stubs.Stub`s (`src/python/lab_stubs.py`, written to the FS by the worker
-  before `install.py` — a `MagicMock` without `unittest.mock`'s import cost), and
-  `lab_stubs.lazy(...)` makes *installed* packages most designs never reach
-  (fontTools, svgelements) import on first use. `gen:wheels` reads this block to
-  resolve requirements, so keep the markers intact.
+  devDependency (the worker checks the manifest's version against it).
+- `typing-extensions`: build123d 0.13 needs ≥ 4.16 but Pyodide 314.x ships 4.15, so
+  the generator leaves Pyodide's out (`BUILTINS_REPLACED`) and `WHEEL_URLS` carries
+  the PyPI wheel. Drop that once Pyodide's own is new enough.
+- `src/python/lazy_imports.py` (run by the worker before `import build123d`) makes
+  installed-but-rarely-used packages import on first use (`lab_stubs.lazy`:
+  svgelements, ocp_gordon, imagesize).
+- `runtime.py` replaces build123d's `IGESControl_Controller.Init_s` with a no-op:
+  the trimmed kernel has no IGES and `export_step` calls it.
+- **`pyproject.toml` no longer mirrors the browser.** Native authoring still runs
+  stock build123d on OCP (and `cadquery-ocp-stubs`), while the browser runs the
+  nanocct ports. Designs must stick to the build123d API; nothing in
+  `src/designs/` or the engine may import `OCP.*` or `nanocct.*` directly.
+- `scripts/gen-pyodide-wheels.mjs` (`pnpm gen:wheels`, which resolved
+  `REQUIREMENTS` into `WHEEL_URLS` with micropip) **cannot be used as it stands**:
+  it doesn't know the local `+nanocct` wheels. `WHEEL_URLS` is hand-maintained
+  until that is merged into `gen:boot`.
+
+## Deploy
+
+Cloudflare Workers static assets (`wrangler.jsonc`, `.github/workflows/deploy.yml`
+on `main`): fetch wheels → `pnpm gen:boot` → `BOOT_ZSTD=1 pnpm build` →
+`wrangler deploy`. `BOOT_ZSTD=1` (the `zstdBoot` plugin) stores everything under
+`dist/boot/` zstd-compressed and writes `dist/_headers` marking it
+`Content-Encoding: zstd`; Cloudflare serves those bytes as-is to browsers that
+accept zstd and re-encodes for the rest. That is required, not an optimisation:
+Cloudflare caps a file at 25 MiB (kernel 43 MB, snapshot 31 MB uncompressed) and
+does not compress `.bin` itself. The same `_headers` gives the content-hashed files
+(`boot/*`, `assets/*`) a year of immutable caching and makes `boot.json`
+revalidate. A plain `pnpm build` (no `BOOT_ZSTD`) is for hosts without `_headers`
+and for `vite preview`.
 
 ## Linting / type-checking
 
 `ruff` is **formatting only** — `[tool.ruff.lint] select = []` makes `ruff check`
 a no-op. Type-checking of `src/python` is Pylance (Pyright) in the editor (see
-`.vscode/settings.json`), against `cadquery-ocp-stubs`.
+`.vscode/settings.json`), against `cadquery-ocp-stubs` (the native env is still
+stock OCP; see the `pyproject.toml` note above).
 
 [mise]: https://mise.jdx.dev
