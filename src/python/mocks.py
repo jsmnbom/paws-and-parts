@@ -22,7 +22,7 @@ def _mock(name: str, version: str, modules: dict[str, str]) -> None:
 # --- Mock browser-unusable build123d deps our pipeline never exercises ---
 # build123d imports these at package load but only touches them on code paths the
 # chain generator mostly never hits: IPython for Jupyter-repr helpers, ezdxf for
-# DXF import/export (we only build, tessellate, and export STEP/STL/SVG). Each
+# DXF import/export (we only build, tessellate, and export STEP/3MF). Each
 # stubbed module returns a ``lab_stubs.Stub`` for any attribute (PEP 562 module
 # __getattr__), so the load-time imports — and even class-body accesses like
 # ``ezdxf.units.MM`` or the ``version=ezdxf.DXF2013`` default — resolve without

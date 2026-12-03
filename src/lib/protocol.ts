@@ -72,7 +72,7 @@ export type WorkerRequest
 export type WorkerResponse
   = | { type: 'boot', stage: string, progress: number }
     | { type: 'boot-error', message: string }
-  // The engine (Pyodide/OCP) finished booting. No design is loaded yet — the main
+  // The engine (Pyodide/nanocct) finished booting. No design is loaded yet — the main
   // thread selects one by slug and sends `reload-design`, whose reply carries the
   // schema. So the gallery can warm the engine before any design is chosen.
     | { type: 'ready' }

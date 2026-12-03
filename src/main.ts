@@ -15,8 +15,9 @@ localStorage.setItem('vueuse-color-scheme', 'light')
 
 // Real HTML5-history routing (no hash): `/` is the gallery, `/m/:slug` a design's
 // generator. Views are lazy so the gallery landing stays light. BASE_URL carries
-// the GitHub Pages project subpath in production. Deep-link refresh is handled by
-// the 404.html SPA fallback (see vite.config.ts).
+// a subpath if the host needs one. Deep-link refresh is the host's job: Cloudflare
+// serves index.html for unknown paths (wrangler.jsonc); dist/404.html (the
+// spaFallback plugin in vite.config.ts) does the same on hosts like GitHub Pages.
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [

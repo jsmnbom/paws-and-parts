@@ -8,8 +8,8 @@ Pyodide's own packages (numpy, pydantic and what they need) are listed in the
 generator, since they come from the Pyodide release, not from here.
 """
 
-# Source-of-truth pins. On this branch they describe the set below; nothing
-# resolves them (scripts/gen-pyodide-wheels.mjs would put the OCP set back).
+# Source-of-truth pins. They describe the set below; nothing resolves them
+# (scripts/gen-pyodide-wheels.mjs would put the OCP set back).
 REQUIREMENTS = [
   "nanocct==8.0.2.1",  # local wasm build, vendor/wheels/
   "pydantic==2.12.5",

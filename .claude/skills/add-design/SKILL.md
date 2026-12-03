@@ -81,7 +81,7 @@ uv run python -c "import sys; sys.path.insert(0,'src/python'); \
 ```
 
 Then `pnpm dev` and open `/m/<slug>`. Saving `design.py` hot-swaps the design
-without an OCP reboot. The user runs `uv run ruff format` themselves.
+without a Pyodide reboot. The user runs `uv run ruff format` themselves.
 
 Thumbnail: the generator header's **Screenshot** button saves a clean PNG; rename
 it to `src/designs/<slug>/thumb.png`.

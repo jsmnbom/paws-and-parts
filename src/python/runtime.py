@@ -191,7 +191,7 @@ def show(obj, progress=None) -> None:
 # analysis — because the worker's event loop is blocked for the whole of each
 # call. Splitting them gives the worker a moment *between* phases to notice that
 # newer parameters have arrived and abandon the rest of the work (there is no way
-# to interrupt a phase from the outside: OCP's C++ calls have no interrupt
+# to interrupt a phase from the outside: the kernel's C++ calls have no interrupt
 # points, and CPython's would need a SharedArrayBuffer we can't have). The phases
 # also give the UI something honest to draw a progress bar from.
 #

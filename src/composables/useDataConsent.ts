@@ -2,10 +2,10 @@ import { useLocalStorage, useNetwork } from '@vueuse/core'
 import { computed } from 'vue'
 
 /**
- * Consent to spend ~41 MB of the user's data on the CAD kernel.
+ * Consent to spend ~17 MB of the user's data on the CAD kernel.
  *
- * Booting the engine downloads Pyodide, the Python stdlib and the pinned wheels —
- * OCP.wasm alone is 21.6 MB. On a phone plan that deserves an ask, so when the
+ * Booting the engine downloads Pyodide and the prebuilt boot assets (public/boot/) —
+ * the nanocct kernel alone is ~7.5 MB compressed, 43 MB once unpacked. On a phone plan that deserves an ask, so when the
  * connection looks constrained we hold the worker back until the user agrees
  * (`useDesignWorker().connect()`), and remember the answer forever after.
  *

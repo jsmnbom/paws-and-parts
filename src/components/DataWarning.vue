@@ -18,7 +18,7 @@ defineEmits<{ accept: [], decline: [] }>()
       <div class="flex flex-col items-center text-center">
         <UIcon name="i-lucide-cloud-download" class="size-8 text-neutral-400" />
         <h2 class="mt-3 text-base font-semibold text-neutral-800">
-          This needs a ~41 MB download
+          This needs a ~17 MB download
         </h2>
         <p class="mt-2 text-sm leading-relaxed text-neutral-500">
           Designs are built in your browser by a real CAD engine, which has to be

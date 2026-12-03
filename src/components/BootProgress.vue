@@ -12,7 +12,7 @@ const showDetails = ref(false)
 
 // The worker forwards whatever the boot failure produced. A clean Python/JS
 // error starts with a readable message ("RangeError: …"); a low-level WASM trap
-// during OCP.wasm instantiation has no message at all — its first line is
+// during kernel (nanocct) instantiation has no message at all — its first line is
 // already a stack frame. Surface the former as the headline, fall back to a
 // friendly summary for the latter.
 const headline = computed(() => {
@@ -40,7 +40,7 @@ const hasDetails = computed(() => (props.error?.trim().length ?? 0) > 0 && props
           :description="headline"
         />
         <p class="mt-3 text-center text-xs text-neutral-400">
-          The first load fetches the CAD kernel (OCP.wasm) from a CDN. Try reloading —
+          The first load downloads the CAD kernel. Try reloading —
           if it keeps failing, check your connection and close other memory-heavy tabs.
         </p>
 
@@ -70,8 +70,8 @@ const hasDetails = computed(() => (props.error?.trim().length ?? 0) > 0 && props
           <span class="tabular-nums">{{ Math.round(progress * 100) }}%</span>
         </div>
         <p class="mt-6 text-center text-xs text-neutral-400">
-          First load downloads (~41 MB) and compiles the CAD kernel — this can take a
-          while. Your browser keeps it, so later loads are much faster.
+          First load downloads (~17 MB) and compiles the CAD kernel — this can take a
+          moment. Your browser keeps it, so later loads are much faster.
         </p>
       </div>
     </div>

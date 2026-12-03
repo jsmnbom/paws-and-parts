@@ -1,13 +1,13 @@
 /// <reference lib="webworker" />
 //
 // Pyodide worker: loads the CAD stack once, then serves build / export requests.
-// Keeping OCP (hundreds of ms per build) off the main thread keeps the form and
+// Keeping the CAD kernel (hundreds of ms per build) off the main thread keeps the form and
 // viewer responsive. Geometry is tessellated by ocp-tessellate inside Python and
 // posted to the main thread as a "shapes" message (a plain-JSON Shapes tree).
 //
 // Runs as a **SharedWorker**: one Python interpreter serves every tab of the
 // origin, so a second tab connects to the already-booted backend instead of
-// re-paying the tens-of-seconds boot. Each tab is a MessagePort (`connect`
+// re-paying the boot. Each tab is a MessagePort (`connect`
 // below); requests/responses route per port — port identity is implicit in the
 // per-connection `port.onmessage` closure, so no sender ids are needed.
 
@@ -311,7 +311,7 @@ async function initialize(): Promise<void> {
 // analyze). Python holds this worker's event loop for the whole of each one, so
 // the gaps between them are the only moments a queued port message can be
 // delivered — and therefore the only place a build can be given up on. Neither
-// phase can be interrupted from the outside: OCP's C++ calls have no interrupt
+// phase can be interrupted from the outside: the kernel's C++ calls have no interrupt
 // points, and CPython's own would need a SharedArrayBuffer (cross-origin
 // isolation) we don't have.
 

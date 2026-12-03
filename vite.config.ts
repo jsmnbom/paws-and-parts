@@ -14,7 +14,8 @@ import { defineConfig } from 'vite'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import { bootInputFiles, bootInputsHash, generatedInputsHash } from './scripts/boot-inputs.mjs'
 
-// GitHub Pages has no server-side rewrite, so a deep-link refresh (e.g.
+// For hosts without SPA routing (e.g. GitHub Pages; Cloudflare uses wrangler.jsonc's
+// not_found_handling instead): there's no server-side rewrite, so a deep-link refresh (e.g.
 // /reponame/m/chain) would 404. The convention is to serve a copy of index.html
 // as 404.html: Pages returns it for any unmatched path, the SPA boots, and
 // vue-router resolves the real route client-side. Vite injects base-prefixed
@@ -341,6 +342,6 @@ export default defineConfig({
     // files churn the dev-server file watcher.
     watch: { ignored: ['**/.venv/**'] },
   },
-  // Pyodide + OCP.wasm fetch large assets from a CDN at runtime; nothing to
-  // pre-bundle for them here.
+  // Pyodide itself comes from its CDN and the Python stack from public/boot/ at
+  // runtime; nothing to pre-bundle for them here.
 })

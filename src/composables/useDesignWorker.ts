@@ -14,7 +14,7 @@ import { resolveSchema } from '../lib/resolveSchema'
 
 /**
  * `idle` is the pre-boot state: the composable is live but no SharedWorker exists yet,
- * so not a byte of the ~41 MB CAD kernel has been requested. `connect()` leaves it.
+ * so not a byte of the ~17 MB CAD engine has been requested. `connect()` leaves it.
  */
 export type BootStatus = 'idle' | 'booting' | 'ready' | 'error'
 
@@ -74,7 +74,7 @@ export function useDesignWorker() {
   const reloading = ref(false)
 
   // One SharedWorker backs every tab of the origin, so a second tab connects to
-  // the already-booted Python instead of re-paying the tens-of-seconds boot. We
+  // the already-booted Python instead of re-paying the boot. We
   // talk to it over its MessagePort. SharedWorker (module type) is Baseline; a
   // browser too old to have it can't run the app, so surface a clear message
   // instead of a blank screen (no dedicated-worker fallback).
