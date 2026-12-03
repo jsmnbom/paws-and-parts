@@ -32,7 +32,6 @@ export function injectDesignWorker(): DesignWorker {
 // of another is part of a burst (a slider drag), where only where it lands matters.
 const BUILD_IDLE_GAP_MS = 600
 const BUILD_TRAILING_MS = 120
-const RELOAD_DEBOUNCE_MS = 250
 
 /** Typed read-only view of a ref the composable alone writes. */
 function ro<T>(r: Ref<T>): Readonly<Ref<T>> {
@@ -137,7 +136,6 @@ export function useDesignWorker() {
   let shownBuildId = 0
   let latestReloadId = 0
   let buildTimer: ReturnType<typeof setTimeout> | null = null
-  let reloadTimer: ReturnType<typeof setTimeout> | null = null
   const pendingExports = new Map<
     number,
     { resolve: (b: Uint8Array) => void, reject: (e: Error) => void }
@@ -294,22 +292,22 @@ export function useDesignWorker() {
     else buildTimer = setTimeout(dispatch, BUILD_TRAILING_MS)
   }
 
-  /** Debounced, latest-wins: the reply sets `schema`/`presets`, or `reloadError`. */
+  /**
+   * Sent at once: `selectDesign` is the only caller and is already latest-wins
+   * (its token, then the worker's coalescing). The reply sets `schema`/`presets`,
+   * or `reloadError`.
+   */
   function reloadDesign(source: string, slug: string) {
     if (status.value !== 'ready')
       return
     reloading.value = true
-    if (reloadTimer)
-      clearTimeout(reloadTimer)
-    reloadTimer = setTimeout(() => {
-      latestReloadId = nextId++
-      send({
-        type: 'reload-design',
-        id: latestReloadId,
-        source,
-        slug,
-      })
-    }, RELOAD_DEBOUNCE_MS)
+    latestReloadId = nextId++
+    send({
+      type: 'reload-design',
+      id: latestReloadId,
+      source,
+      slug,
+    })
   }
 
   /**
@@ -322,9 +320,7 @@ export function useDesignWorker() {
     const token = ++selection
     if (buildTimer)
       clearTimeout(buildTimer)
-    if (reloadTimer)
-      clearTimeout(reloadTimer)
-    buildTimer = reloadTimer = null
+    buildTimer = null
     latestBuildId = 0
     latestReloadId = 0
     shownBuildId = nextId
@@ -377,8 +373,6 @@ export function useDesignWorker() {
   onScopeDispose(() => {
     if (buildTimer)
       clearTimeout(buildTimer)
-    if (reloadTimer)
-      clearTimeout(reloadTimer)
     window.removeEventListener('pagehide', disconnect)
     disconnect()
   })
