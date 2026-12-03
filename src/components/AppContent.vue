@@ -286,7 +286,9 @@ useErrorToast(
 )
 
 // Every param change (initial seed included) requests a debounced, latest-wins
-// build and syncs the URL.
+// build and syncs the URL. `immediate`, because the schema watcher above may have
+// seeded params already — during setup, before this watcher existed — when the
+// schema arrived before this (lazy) component mounted; that seed must build too.
 watch(
   params,
   (p) => {
@@ -295,7 +297,7 @@ watch(
       writeUrl(p)
     }
   },
-  { deep: true },
+  { deep: true, immediate: true },
 )
 
 // A few parameters rearrange the whole design rather than tweak it — the design
