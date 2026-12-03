@@ -10,17 +10,20 @@
 // This is the seam Phase 3 (in-browser Pyright) attaches to: a language client
 // wired to Monaco through a lazily-loaded Pyright worker, behind this same async
 // boundary. For now it's syntax highlighting + bracket matching only.
-import type { editor } from 'monaco-editor'
-import * as monaco from 'monaco-editor'
+import type { editor, Environment } from 'monaco-editor'
+// Core editor only, not `monaco-editor`'s main entry: that one also bundles every
+// language and the TS/CSS/HTML/JSON services and workers, all unused here.
+import * as monaco from 'monaco-editor/esm/vs/editor/edcore.main'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import 'monaco-editor/esm/vs/basic-languages/python/python.contribution'
 
 const props = defineProps<{ modelValue: string, loading?: boolean }>()
 
 // Monaco pulls its language services into web workers. We only need the base
 // editor worker (Python highlighting is a synchronous Monarch grammar, no
 // dedicated language worker). Vite bundles the worker via the `?worker` import.
-;(globalThis as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
+;(globalThis as unknown as { MonacoEnvironment: Environment }).MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
 }
 
@@ -67,9 +70,9 @@ onBeforeUnmount(() => {
     <div
       v-if="loading"
       class="pointer-events-none absolute right-2 top-2 flex items-center gap-1
-             rounded bg-white/80 px-2 py-1 text-xs text-neutral-500 shadow-sm"
+             rounded-[.25rem] bg-white/80 px-2 py-1 text-xs text-neutral-500 shadow-sm"
     >
-      <UIcon name="i-lucide-loader-circle" class="size-3 animate-spin" />
+      <span class="i-lucide-loader-circle size-3 shrink-0 animate-spin" />
       Reloading…
     </div>
   </div>
